@@ -1,0 +1,150 @@
+package routes
+
+import (
+	io "io"
+	regexp "regexp"
+
+	fiber "github.com/gofiber/fiber/v3"
+
+	apidoc "connections/server/apidoc"
+	logs "connections/server/logs"
+	models "connections/server/models"
+	puzzles "connections/server/puzzles"
+	security "connections/server/security"
+)
+
+// The boards. The two reads are public, because anyone can play signed out.
+// A board goes to the browser with its answers: the browser checks every
+// guess itself, so nothing here is a secret worth a round trip per guess.
+//
+// The library is filled only by an admin's import.
+
+var puzzleDatePattern = regexp.MustCompile( `^\d{4}-\d{2}-\d{2}$` )
+
+type puzzleIndexReply struct {
+	// First and Latest are empty while the library is empty.
+	First   string               `json:"first"`
+	Latest  string               `json:"latest"`
+	Puzzles []puzzles.IndexEntry `json:"puzzles"`
+}
+
+// listPuzzles is the calendar's map of which days have a board.
+//
+// @route("GET /api/puzzles", summary="Which days have a puzzle",
+//     tag="Puzzles", access=PUBLIC,
+//     description="Every day with a board, oldest first: its date and number. first and latest are the "
+//         "oldest and newest dates, empty while the library is empty.",
+// )
+func ( handlers *Handlers ) listPuzzles( c fiber.Ctx , in *apidoc.None ) ( reply *puzzleIndexReply , err error ) {
+	reply = &puzzleIndexReply{}
+	reply.First , reply.Latest , reply.Puzzles = handlers.Puzzles.Current().Index()
+	return
+}
+
+type puzzleDatePath struct {
+	Date string `json:"date" path:"date" jsonschema:"pattern=^\\d{4}-\\d{2}-\\d{2}$" jsonschema_description:"YYYY-MM-DD." error:"invalid date"`
+}
+
+// getPuzzle is one day's board, answers included.
+//
+// @route("GET /api/puzzles/{date}", summary="One day's puzzle",
+//     tag="Puzzles", access=PUBLIC, errors=(404,),
+//     description="The board for one date: its number and its four groups in difficulty order (level 0 "
+//         "easiest to 3 trickiest), each with its name and four words. The answers are included.",
+// )
+func ( handlers *Handlers ) getPuzzle( c fiber.Ctx , in *puzzleDatePath ) ( reply *puzzles.Puzzle , err error ) {
+	if puzzleDatePattern.MatchString( in.Date ) == false {
+		err = refuse( fiber.StatusBadRequest , "invalid date" )
+		return
+	}
+	reply = handlers.Puzzles.Current().ByDate( in.Date )
+	if reply == nil {
+		err = refuse( fiber.StatusNotFound , "no puzzle for that date" )
+		return
+	}
+	return
+}
+
+type importPuzzlesRequest struct {
+	FileID  string        `json:"file_id,omitempty" jsonschema:"maxLength=64" jsonschema_description:"A file you uploaded (Files) holding a JSON list of puzzles. Use it for a whole archive, which is too big to send inline."`
+	Puzzles []puzzles.Raw `json:"puzzles,omitempty" jsonschema:"maxItems=200" jsonschema_description:"Up to 200 puzzles sent inline, in the same shape as a file's entries." error:"puzzles must be a list of at most 200 boards"`
+	Replace bool          `json:"replace,omitempty" jsonschema_description:"Overwrite a date that already has a board. Off, those dates keep theirs."`
+}
+
+type importPuzzlesReply struct {
+	models.ImportReport
+	// Library is how many boards the library holds after the import.
+	Library int `json:"library"`
+}
+
+// importPuzzles adds boards to the library from an uploaded file or a short
+// inline list. The whole import lands in one transaction.
+//
+// @route("POST /api/admin/puzzles/import", summary="Import puzzles",
+//     tag="Puzzles", role=ADMIN, errors=(404,),
+//     description="Add puzzles to the library, from file_id (a JSON list you uploaded through Files) or "
+//         "from puzzles (up to 200 inline). Each entry is {id, date, answers or groups: [{level, group, "
+//         "members: [4 words]} x4]}. A date that already has a board keeps it unless replace is on. "
+//         "Entries that are not playable boards are counted as dropped, not refused.",
+//     mcp_note="To write puzzles yourself, send them in puzzles; for a large file, upload it with "
+//         "files_start_upload and pass its id as file_id.",
+//     mcp="puzzles_import",
+// )
+func ( handlers *Handlers ) importPuzzles( c fiber.Ctx , in *importPuzzlesRequest ) ( reply *importPuzzlesReply , err error ) {
+	if ( in.FileID == "" ) == ( len( in.Puzzles ) == 0 ) {
+		err = refuse( fiber.StatusBadRequest , "send file_id or puzzles, one of the two" )
+		return
+	}
+	entries := in.Puzzles
+	if in.FileID != "" {
+		if entries , err = handlers.readPuzzleFile( c , in.FileID ); err != nil { return }
+	}
+	report , err := models.ImportPuzzles( handlers.Store , entries , in.Replace )
+	if err != nil { return }
+	report.Total = len( entries )
+	if err = handlers.ReloadPuzzles(); err != nil { return }
+	library := handlers.Puzzles.Current().Count()
+	detail := fiber.Map{ "added": report.Added , "replaced": report.Replaced , "kept": report.Kept , "dropped": report.Dropped , "library": library }
+	if in.FileID != "" { detail[ "file_id" ] = in.FileID }
+	handlers.audit( c , logs.KindAdmin , "puzzles imported" , detail )
+	if handlers.Webhooks != nil {
+		handlers.Webhooks.EmitAs( webhookActor( c ) , models.EventPuzzlesImported , map[string]any{
+			"added": report.Added , "replaced": report.Replaced , "library": library,
+		} )
+	}
+	reply = &importPuzzlesReply{ ImportReport: report , Library: library }
+	return
+}
+
+// readPuzzleFile opens one of the caller's own finished uploads and parses it.
+func ( handlers *Handlers ) readPuzzleFile( c fiber.Ctx , file_id string ) ( entries []puzzles.Raw , err error ) {
+	if handlers.filesOn() == false {
+		err = refuse( fiber.StatusNotFound , "file uploads are switched off; send puzzles inline" )
+		return
+	}
+	file , get_err := models.GetFile( handlers.Store , file_id )
+	if get_err != nil || file.Deleted() || file.UserID != security.UserFrom( c ).ID || file.State != models.FileReady {
+		err = refuse( fiber.StatusNotFound , "no such file" )
+		return
+	}
+	if file.Size > puzzles.MaxImportBytes {
+		err = refuse( fiber.StatusBadRequest , "that file is too big to be a puzzle list" )
+		return
+	}
+	reader , open_err := models.OpenFile( handlers.cfg() , file )
+	if open_err != nil {
+		err = open_err
+		return
+	}
+	defer reader.Close()
+	raw , read_err := io.ReadAll( io.LimitReader( reader , puzzles.MaxImportBytes ) )
+	if read_err != nil {
+		err = read_err
+		return
+	}
+	entries , parse_err := puzzles.ParseList( raw )
+	if parse_err != nil {
+		err = refuse( fiber.StatusBadRequest , "that file is not a JSON list of puzzles" )
+	}
+	return
+}
