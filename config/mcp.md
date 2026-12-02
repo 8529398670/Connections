@@ -1422,6 +1422,7 @@ Routes an API key may call that have no tool, and why.
 
 | Route | Why |
 |---|---|
+| [`GET /api/admin/puzzles/export`](api.md#get-apiadminpuzzlesexport) | Answers a file to save; GET /api/puzzles/{date} reads one board. |
 | [`GET /api/admin/users/{user_id}/keys`](api.md#get-apiadminusersuser_idkeys) | Manages API keys, which no MCP tool does. |
 | [`GET /api/api.json`](api.md#get-apiapijson) | The API reference itself; GET /api/mcp.json is the MCP one. |
 | [`GET /api/api.md`](api.md#get-apiapimd) | The API reference itself, for people; GET /api/api.json is the same as JSON. |

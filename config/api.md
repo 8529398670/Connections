@@ -4103,9 +4103,26 @@ Replace your saved game switches with this set: show_timer, sound_on_solve, dark
 
 | Method | Path | Summary | Who may call |
 |---|---|---|---|
+| GET | [`/api/admin/puzzles/export`](#get-apiadminpuzzlesexport) | Export the puzzle library | browser session or API key, admins |
 | POST | [`/api/admin/puzzles/import`](#post-apiadminpuzzlesimport) | Import puzzles | browser session or API key, admins |
 | GET | [`/api/puzzles`](#get-apipuzzles) | Which days have a puzzle | anyone |
 | GET | [`/api/puzzles/{date}`](#get-apipuzzlesdate) | One day's puzzle | anyone |
+
+### GET /api/admin/puzzles/export
+
+Export the puzzle library
+
+Every board in the library as a JSON list, oldest first: {id, date, groups: [{level, group, members: [4 words]} x4]}. POST /api/admin/puzzles/import takes the same file back.
+
+|  |  |
+|---|---|
+| Who may call | browser session or API key, admins |
+| MCP tool | None, HTTP only: Answers a file to save; GET /api/puzzles/{date} reads one board. |
+| Errors | 401, 403, 429, 503 |
+
+**Reply 200**: Success
+
+Array of [`Puzzle`](#puzzle).
 
 ### POST /api/admin/puzzles/import
 

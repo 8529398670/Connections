@@ -4,6 +4,10 @@
   "endpoint": "/mcp",
   "http_only": [
     {
+      "reason": "Answers a file to save; GET /api/puzzles/{date} reads one board.",
+      "route": "GET /api/admin/puzzles/export"
+    },
+    {
       "reason": "Manages API keys, which no MCP tool does.",
       "route": "GET /api/admin/users/{user_id}/keys"
     },

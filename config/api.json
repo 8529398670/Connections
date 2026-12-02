@@ -5337,6 +5337,53 @@
       },
       "x-feature": "api_keys"
     },
+    "/api/admin/puzzles/export": {
+      "get": {
+        "description": "Every board in the library as a JSON list, oldest first: {id, date, groups: [{level, group, members: [4 words]} x4]}. POST /api/admin/puzzles/import takes the same file back.",
+        "operationId": "get_api_admin_puzzles_export",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Puzzle"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Export the puzzle library",
+        "tags": [
+          "Puzzles"
+        ],
+        "x-mcp-http": "Answers a file to save; GET /api/puzzles/{date} reads one board.",
+        "x-required-role": "admin"
+      }
+    },
     "/api/admin/puzzles/import": {
       "post": {
         "description": "Add puzzles to the library, from file_id (a JSON list you uploaded through Files) or from puzzles (up to 200 inline). Each entry is {id, date, answers or groups: [{level, group, members: [4 words]} x4]}. A date that already has a board keeps it unless replace is on. Entries that are not playable boards are counted as dropped, not refused.",

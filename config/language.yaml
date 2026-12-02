@@ -1223,4 +1223,5 @@ puzzles_admin:
   library_heading: "Library"
   library_count: "{count} puzzles, {first} to {latest}."
   library_empty: "The library is empty."
+  export_button: "Export"
   bad_file: "That file is not a JSON list of puzzles."

@@ -1,5 +1,5 @@
 // The admin's Puzzles screen: import a JSON list of boards into the library,
-// and see how many it holds.
+// see how many it holds, and export it as a file the import takes back.
 //
 // The file is read here and sent in batches of up to 200 boards (the inline
 // limit of POST /api/admin/puzzles/import), so a whole archive goes in a few
@@ -20,6 +20,10 @@ const PuzzlesAdmin = {
     Dom.text( Dom.get( "puzzles-library" ) , count === 0
       ? I18n.get( "puzzles_admin.library_empty" )
       : I18n.format( "puzzles_admin.library_count" , { count: count , first: index.first , latest: index.latest } ) );
+    const exporter = Dom.get( "puzzles-export" );
+    exporter.href = Api.puzzlesExportPath();
+    exporter.download = "";
+    Dom.show( exporter , count > 0 );
   },
 
   async onImport( event ) {

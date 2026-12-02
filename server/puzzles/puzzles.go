@@ -148,6 +148,9 @@ func NewSet( list []*Puzzle ) ( set *Set , err error ) {
 
 func ( set *Set ) Count() int { return len( set.list ) }
 
+// All is every board, oldest first. The slice is shared: do not modify it.
+func ( set *Set ) All() []*Puzzle { return set.list }
+
 // ByDate returns nil for a day with no board.
 func ( set *Set ) ByDate( date string ) *Puzzle { return set.byDate[ date ] }
 

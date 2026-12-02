@@ -225,6 +225,7 @@ const Api = {
     return this.request( "/api/owner/logs/days/" + encodeURIComponent( date ) + this.query( { q: query , before: before } ) );
   },
   logStreamPath()              { return "/api/owner/logs/stream"; },
+  puzzlesExportPath()          { return "/api/admin/puzzles/export"; },
   logDownloadPath( date )      { return "/api/owner/logs/days/" + encodeURIComponent( date ) + "/download"; },
   deleteLogDay( date )         { return this.post( "/api/owner/logs/days/" + encodeURIComponent( date ) + "/delete" ); },
   pruneLogs()                  { return this.post( "/api/owner/logs/prune" ); },

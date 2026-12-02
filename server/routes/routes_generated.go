@@ -286,6 +286,14 @@ func ( handlers *Handlers ) mountDeclared( app *fiber.App ) {
 		MCPHTTP: "Manages API keys, which no MCP tool does.",
 		Errors: []int{ 400 , 401 , 403 , 404 },
 	} , handlers.revokeAnyAPIKey , handlers.featureGuards()[ "api_keys" ] , handlers.Guard.RequireAdmin )
+	apidoc.Mount( app , "GET" , "/api/admin/puzzles/export" , apidoc.Op{
+		Summary: "Export the puzzle library",
+		Description: "Every board in the library as a JSON list, oldest first: {id, date, groups: [{level, group, members: [4 words]} x4]}. POST /api/admin/puzzles/import takes the same file back.",
+		Tag: "Puzzles",
+		Role: apidoc.Admin,
+		MCPHTTP: "Answers a file to save; GET /api/puzzles/{date} reads one board.",
+		Errors: []int{ 401 , 403 },
+	} , handlers.exportPuzzles , handlers.Guard.RequireAdmin )
 	apidoc.Mount( app , "POST" , "/api/admin/puzzles/import" , apidoc.Op{
 		Summary: "Import puzzles",
 		Description: "Add puzzles to the library, from file_id (a JSON list you uploaded through Files) or from puzzles (up to 200 inline). Each entry is {id, date, answers or groups: [{level, group, members: [4 words]} x4]}. A date that already has a board keeps it unless replace is on. Entries that are not playable boards are counted as dropped, not refused.",

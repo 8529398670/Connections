@@ -3,6 +3,7 @@ package routes
 import (
 	io "io"
 	regexp "regexp"
+	time "time"
 
 	fiber "github.com/gofiber/fiber/v3"
 
@@ -115,6 +116,28 @@ func ( handlers *Handlers ) importPuzzles( c fiber.Ctx , in *importPuzzlesReques
 	reply = &importPuzzlesReply{ ImportReport: report , Library: library }
 	return
 }
+
+// exportPuzzles hands the whole library back as a file, in the shape the
+// import takes, so it can be saved, edited and imported again unchanged.
+//
+// @route("GET /api/admin/puzzles/export", summary="Export the puzzle library",
+//     tag="Puzzles", role=ADMIN,
+//     description="Every board in the library as a JSON list, oldest first: {id, date, groups: [{level, "
+//         "group, members: [4 words]} x4]}. POST /api/admin/puzzles/import takes the same file back.",
+//     mcp_http="Answers a file to save; GET /api/puzzles/{date} reads one board.",
+// )
+func ( handlers *Handlers ) exportPuzzles( c fiber.Ctx , in *apidoc.None ) ( reply *puzzleExport , err error ) {
+	list := puzzleExport( handlers.Puzzles.Current().All() )
+	if list == nil { list = puzzleExport{} }
+	name := "puzzles-" + time.Now().UTC().Format( "2006-01-02" ) + ".json"
+	handlers.audit( c , logs.KindAdmin , "puzzles exported" , fiber.Map{ "library": len( list ) } )
+	c.Set( fiber.HeaderContentDisposition , `attachment; filename="`+name+`"` )
+	reply = &list
+	return
+}
+
+// puzzleExport is the whole library, oldest first.
+type puzzleExport []*puzzles.Puzzle
 
 // readPuzzleFile opens one of the caller's own finished uploads and parses it.
 func ( handlers *Handlers ) readPuzzleFile( c fiber.Ctx , file_id string ) ( entries []puzzles.Raw , err error ) {
