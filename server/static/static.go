@@ -52,10 +52,12 @@ var signedOutPaths = map[string]bool{
 }
 
 // Go's built-in MIME table has no web fonts, and the OS one it consults (if
-// any) varies by machine. The vendored icon font needs these.
+// any) varies by machine. The vendored icon font and the web app manifest
+// need these.
 func init() {
 	mime.AddExtensionType( ".woff2" , "font/woff2" )
 	mime.AddExtensionType( ".woff" , "font/woff" )
+	mime.AddExtensionType( ".webmanifest" , "application/manifest+json" )
 }
 
 type Server struct {
