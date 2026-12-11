@@ -19,6 +19,7 @@ import (
 	embed "embed"
 	fmt "fmt"
 	fs "io/fs"
+	io "io"
 	log "log"
 	os "os"
 	signal "os/signal"
@@ -33,7 +34,7 @@ import (
 	bootstrap "connections/server/bootstrap"
 	config "connections/server/config"
 	control "connections/server/control"
-	db "connections/server/db"
+	instances "connections/server/instances"
 	livereload "connections/server/livereload"
 	errorpage "connections/server/errorpage"
 	healthcheck "connections/server/healthcheck"
@@ -158,17 +159,29 @@ func main() {
 				version , commit , buildDate , runtime.GOOS , runtime.GOARCH , runtime.Version() )
 			return
 		case "-h" , "--help" , "help":
-			fmt.Printf( "Connections %s\n\nUsage:\n  connections                 run the web server\n  connections manage <cmd>    account administration\n  connections config <cmd>    create, check, or read config.yaml\n  connections health          exit 0 if the local server answers\n  connections version         build information\n\n" , version )
-			manage.Usage()
-			fmt.Println( "" )
-			config.CommandUsage()
+			printUsage( os.Stdout )
 			return
+		default:
+			// Like `python -m app`: a mistyped command must not start the
+			// server, which would sit there looking as if it had worked.
+			printUsage( os.Stderr )
+			fmt.Fprintf( os.Stderr , "error: unknown command %q\n" , os.Args[ 1 ] )
+			os.Exit( 1 )
 		}
 	}
 
 	if err := run(); err != nil {
 		log.Fatalf( "[fatal] %v" , err )
 	}
+}
+
+// printUsage lists every command the binary takes: its own, then manage's and
+// config's.
+func printUsage( out io.Writer ) {
+	fmt.Fprintf( out , "Connections %s\n\nUsage:\n  connections                 run the web server\n  connections manage <cmd>    account administration\n  connections config <cmd>    create, check, or read config.yaml\n  connections health          exit 0 if the local server answers\n  connections version         build information\n\n" , version )
+	fmt.Fprint( out , manage.UsageText() )
+	fmt.Fprintln( out , "" )
+	fmt.Fprint( out , config.CommandUsageText() )
 }
 
 func run() ( err error ) {
@@ -193,9 +206,12 @@ func run() ( err error ) {
 	bundle , err := assets.Resolve( cfg.StaticDir , cfg.LanguageFile , embedded , embeddedLanguage )
 	if err != nil { return }
 
-	store , err := db.Open( cfg )
+	// control.db and every instance's database (spec INST-1, INST-3). A
+	// server from before instances is moved into one here, before serving
+	// (INST-40).
+	manager , err := instances.Open( cfg )
 	if err != nil { return }
-	defer store.Close()
+	defer manager.Close()
 
 	lang , err := language.Parse( bundle.LanguageYAML )
 	if err != nil { return }
@@ -206,7 +222,7 @@ func run() ( err error ) {
 	if err != nil { return }
 	static_server.NotFound = error_pages.NotFound( static_server.NotFound )
 
-	if err = bootstrap.EnsureFirstAdmin( store , cfg , "Admin" ); err != nil { return }
+	if err = bootstrap.EnsureFirstAdmin( manager , cfg , "Owner" ); err != nil { return }
 
 	// The running configuration. config.yaml can change while the server
 	// runs -- from the owner's Settings screen, or by hand -- and everything
@@ -220,15 +236,16 @@ func run() ( err error ) {
 	// admin command would need the server stopped first. It is started after
 	// the database opens, which means the socket existing is itself proof
 	// that a live process holds the lock.
-	control_server , err := control.Listen( store , settings )
+	control_server , err := control.Listen( manager , settings )
 	if err != nil { return }
 	defer control_server.Close()
 
 	// The activity log writes from its own goroutine; Close, deferred here,
 	// runs after the server has stopped, so the last requests make it to disk.
 	logger := logs.New( cfg.Logs , cfg.SecretKey , cfg.EncryptAtRest )
-	log_stream := stream.NewHub( logStreamLimit )
-	logger.OnFlushed( func() { log_stream.Publish( "changed" , "1" ) } )
+	logger.Scoped( manager.LogScopes() )
+	log_stream := stream.NewHubs( logStreamLimit )
+	logger.OnFlushed( func( scope string ) { log_stream.Publish( scope , "changed" , "1" ) } )
 	logger.Start()
 	defer logger.Close()
 	logger.System( logs.LevelInfo , "server started" , map[string]any{ "version": version } )
@@ -249,8 +266,8 @@ func run() ( err error ) {
 	stop_watching := settings.Watch( 2 * time.Second )
 	defer close( stop_watching )
 
-	guard := security.New( store , settings )
-	handlers := routes.New( store , settings , guard , lang , static_server , version )
+	guard := security.New( manager , settings )
+	handlers := routes.New( manager , settings , guard , lang , static_server , version )
 	handlers.Skill , handlers.SkillCommit = skill , skillCommit
 	// Tell open pages about a change to the frontend (server.live_reload).
 	// See server/livereload.
@@ -259,21 +276,21 @@ func run() ( err error ) {
 		defer handlers.LiveReload.Close()
 	}
 	handlers.Logs = logger
-	registry := jobs.New( store , logger )
-	jobs.Housekeeping( registry , store , logger , settings )
+	registry := jobs.New( manager.Control() , logger )
+	jobs.Housekeeping( registry , manager , logger , settings )
 	handlers.Jobs = registry
-	dispatcher := webhooks.New( store , settings )
+	dispatcher := webhooks.New( manager , settings )
 	registry.Register( webhooks.JobName , webhooks.JobInterval , dispatcher.Run )
 	dispatcher.Nudge = func() { registry.RunNow( webhooks.JobName ) }
 	registry.OnFailure = func( name string ) {
 		// Not its own failure: that would queue a delivery about being unable
 		// to deliver.
 		if name != webhooks.JobName {
-			dispatcher.Emit( models.EventJobFailed , map[string]any{ "job": name } )
+			dispatcher.Emit( manager.Control() , models.EventJobFailed , map[string]any{ "job": name } )
 		}
 	}
 	handlers.Webhooks = dispatcher
-	jobs.PuzzleSync( registry , store , settings , dispatcher , handlers.ReloadPuzzles )
+	jobs.PuzzleSync( registry , manager , settings , dispatcher , handlers.ReloadPuzzles )
 	recorder := metrics.New()
 	handlers.Metrics = recorder
 	handlers.ErrorPages = error_pages
@@ -281,7 +298,7 @@ func run() ( err error ) {
 	handlers.APIDoc = embeddedAPIDoc
 	handlers.MCPManifest = embeddedMCPManifest
 	handlers.MCPDoc = embeddedMCPDoc
-	handlers.LogStream = log_stream
+	handlers.LogStreams = log_stream
 
 	app := fiber.New( fiber.Config{
 		AppName: cfg.ProjectName,
@@ -301,7 +318,7 @@ func run() ( err error ) {
 		TrustProxyConfig:   fiber.TrustProxyConfig{ Proxies: cfg.TrustedProxies },
 		EnableIPValidation: true,
 		ProxyHeader:        proxyHeader( cfg ),
-		ErrorHandler:       middleware.NewErrorHandler( error_pages ),
+		ErrorHandler:       middleware.NewErrorHandler( error_pages , settings ),
 	} )
 
 	// RequestID and Metrics come first, outside Recover: a panic still has to

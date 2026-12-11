@@ -2,6 +2,7 @@ package routes
 
 import (
 	strconv "strconv"
+	strings "strings"
 
 	fiber "github.com/gofiber/fiber/v3"
 
@@ -34,6 +35,22 @@ import (
 
 func ( handlers *Handlers ) registerMCPTools( server *mcp.Server ) {
 	handlers.registerDeclaredTools( server )
+}
+
+// mcpInstructions is what initialize tells the model before any tool (spec
+// MCP-18): the tools are the HTTP API, and when one call at a time is not
+// enough, mint_api_key gives the agent a short-lived key to call that API
+// itself, from a script or a VM. The addresses are the ones this client
+// reached, so they work wherever the app is served.
+func ( handlers *Handlers ) mcpInstructions( c fiber.Ctx ) ( text string ) {
+	base := strings.TrimRight( c.BaseURL() , "/" )
+	text = "These tools are this app's HTTP API, one route each, run with your key's role. " +
+		"For bulk work (many calls), large data, or a route with no tool, call mint_api_key: it returns a short-lived " +
+		"API key (one hour unless you ask for up to 24) and this server's base_url. Use it from a shell, script or VM " +
+		"with the header Authorization: Bearer <credential> against " + base + "/api/..."
+	text += ". The API reference, as Markdown, is at " + base + "/api/api.md (send the same header)"
+	text += ". When the job is done, POST {} to " + base + "/api/keys/self/revoke with that key to revoke it."
+	return
 }
 
 // fileURL is where a file route is, from the address this agent reached /mcp

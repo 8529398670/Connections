@@ -13,7 +13,6 @@ import (
 	apidoc "connections/server/apidoc"
 	config "connections/server/config"
 	db "connections/server/db"
-	disk "connections/server/disk"
 	logs "connections/server/logs"
 	models "connections/server/models"
 	security "connections/server/security"
@@ -129,7 +128,7 @@ func contentDisposition( name string ) ( result string ) {
 // myFile is the signed-in account's own, not deleted. Anything else is
 // ErrNotFound, which does not say whether the id exists.
 func ( handlers *Handlers ) myFile( c fiber.Ctx , file_id string ) ( file *models.File , err error ) {
-	file , err = models.GetFile( handlers.Store , file_id )
+	file , err = models.GetFile( handlers.store( c ) , file_id )
 	if err == nil && ( file.Deleted() || file.UserID != security.UserFrom( c ).ID ) {
 		file , err = nil , db.ErrNotFound
 	}
@@ -146,39 +145,36 @@ type myStorageReply struct {
 //
 // @route("GET /api/account/storage", summary="Your storage",
 //     tag="Files", feature="files",
-//     description="How many bytes your files use, and your quota (0 is no limit).",
+//     description="How many bytes your files use, and your quota (files.quota_bytes_per_user, always above 0).",
 //     mcp="my_storage", read_only=True, enabled=handlers.filesOn,
 // )
 func ( handlers *Handlers ) myStorage( c fiber.Ctx , in *apidoc.None ) ( reply *myStorageReply , err error ) {
-	used , err := models.StorageUsed( handlers.Store , security.UserFrom( c ).ID )
+	used , err := models.StorageUsed( handlers.store( c ) , security.UserFrom( c ).ID )
 	if err != nil { return }
 	reply = &myStorageReply{ UsedBytes: used , QuotaBytes: handlers.cfg().Files.QuotaBytesPerUser }
 	return
 }
 
 type allStorageReply struct {
-	UsedBytes      int64  `json:"used_bytes"`
-	DiskFreeBytes  uint64 `json:"disk_free_bytes,omitempty" jsonschema_description:"Left out where the system will not say."`
-	DiskTotalBytes uint64 `json:"disk_total_bytes,omitempty" jsonschema_description:"Left out where the system will not say."`
+	UsedBytes  int64 `json:"used_bytes"`
+	QuotaBytes int64 `json:"quota_bytes" jsonschema_description:"The instance's storage limit, or 0 for none."`
 }
 
-// allStorage is every account's files together, and what room the disk has
-// left, which no quota looks at. The disk figures are left out where the
-// system will not say.
+// allStorage is every account's files together, against the instance's
+// storage limit. The disk is shared by every instance, so its figures are
+// the owner's alone, in GET /api/owner/storage (spec INST-30).
 //
 // @route("GET /api/admin/storage", summary="Storage for everyone",
 //     tag="Files", role=ADMIN, feature="files",
-//     description="How many bytes everyone's files use together, and the disk's free and total bytes where "
-//         "the system says.",
+//     description="How many bytes everyone's files use together, and this instance's storage limit "
+//         "(0 for none).",
 //     mcp="admin_storage", read_only=True, enabled=handlers.filesOn,
 // )
 func ( handlers *Handlers ) allStorage( c fiber.Ctx , in *apidoc.None ) ( reply *allStorageReply , err error ) {
-	used , err := models.StorageUsed( handlers.Store , 0 )
+	used , err := models.StorageUsed( handlers.store( c ) , 0 )
 	if err != nil { return }
-	reply = &allStorageReply{ UsedBytes: used }
-	if free , total , space_err := disk.Space( handlers.cfg().Files.Dir ); space_err == nil {
-		reply.DiskFreeBytes , reply.DiskTotalBytes = free , total
-	}
+	limits , _ := handlers.instanceRules( c )
+	reply = &allStorageReply{ UsedBytes: used , QuotaBytes: limits.StorageBytes }
 	return
 }
 
@@ -196,12 +192,12 @@ type filesReply struct {
 
 // @route("GET /api/files", summary="List your files",
 //     tag="Files", feature="files",
-//     description="Your uploaded files, a page at a time: id, name, type, size, state (uploading or ready) "
+//     description="Your uploaded files, a page at a time: id, name, type, size, state (always ready: a file still uploading is not listed) "
 //         "and when. next is the offset of the following page, or null on the last one.",
 //     mcp="files_list", read_only=True, enabled=handlers.filesOn,
 // )
 func ( handlers *Handlers ) listMyFiles( c fiber.Ctx , in *listMyFilesRequest ) ( reply *filesReply , err error ) {
-	files , err := models.ListFiles( handlers.Store , security.UserFrom( c ).ID )
+	files , err := models.ListFiles( handlers.store( c ) , security.UserFrom( c ).ID )
 	if err != nil { return }
 	rows := []fileRow{}
 	for _ , file := range files {
@@ -241,9 +237,9 @@ type allFilesReply struct {
 //     mcp="admin_list_files", read_only=True, enabled=handlers.filesOn,
 // )
 func ( handlers *Handlers ) listAllFiles( c fiber.Ctx , in *listAllFilesRequest ) ( reply *allFilesReply , err error ) {
-	files , err := models.ListFiles( handlers.Store , 0 )
+	files , err := models.ListFiles( handlers.store( c ) , 0 )
 	if err != nil { return }
-	users , err := models.ListUsers( handlers.Store )
+	users , err := models.ListUsers( handlers.store( c ) )
 	if err != nil { return }
 	names := map[ uint64 ]string{}
 	for _ , user := range users {
@@ -265,7 +261,7 @@ type createFileRequest struct {
 }
 
 // @route("POST /api/files", summary="Start an upload",
-//     tag="Files", feature="files", status=201, errors=(409,),
+//     tag="Files", feature="files", status=201, errors=(409,413),
 //     description="Then send each piece in order and finish. A file over files.max_file_bytes, or one that "
 //         "would pass files.quota_bytes_per_user, is a 409.",
 //     reply_description="Created",
@@ -278,7 +274,8 @@ type createFileRequest struct {
 //     mcp="files_start_upload", enabled=handlers.filesOn, call=handlers.startUploadTool,
 // )
 func ( handlers *Handlers ) createFile( c fiber.Ctx , in *createFileRequest ) ( reply *uploadReply , err error ) {
-	file , create_err := models.CreateFile( handlers.Store , handlers.cfg() , security.UserFrom( c ).ID , in.Name , in.Type , in.Size )
+	if err = handlers.storageRoom( c , in.Size ); err != nil { return }
+	file , create_err := models.CreateFile( handlers.store( c ) , handlers.cfg() , security.UserFrom( c ).ID , in.Name , in.Type , in.Size )
 	switch {
 	case errors.Is( create_err , models.ErrBadFile ):
 		err = refuse( fiber.StatusBadRequest , create_err.Error() )
@@ -353,7 +350,7 @@ func ( handlers *Handlers ) putFileChunk( c fiber.Ctx , in *fileChunkRequest ) (
 		err = refuse( fiber.StatusBadRequest , "bad piece number" )
 		return
 	}
-	write_err := models.WriteFileChunk( handlers.Store , handlers.cfg() , file , in.Index , c.Body() )
+	write_err := models.WriteFileChunk( handlers.store( c ) , handlers.cfg() , file , in.Index , c.Body() )
 	switch {
 	case errors.Is( write_err , models.ErrFileChunkSize ):
 		err = refuse( fiber.StatusBadRequest , write_err.Error() )
@@ -397,7 +394,7 @@ func ( handlers *Handlers ) finishFile( c fiber.Ctx , in *fileIDPath ) ( reply *
 		err = refuse( fiber.StatusConflict , "some of the file has not arrived" , fiber.Map{ "received": file.Received } )
 		return
 	}
-	finished , finish_err := models.FinishFile( handlers.Store , handlers.cfg() , file )
+	finished , finish_err := models.FinishFile( handlers.store( c ) , handlers.cfg() , file )
 	if errors.Is( finish_err , models.ErrFileMissing ) {
 		err = refuse( fiber.StatusNotFound , "upload_lost" )
 		return
@@ -407,7 +404,7 @@ func ( handlers *Handlers ) finishFile( c fiber.Ctx , in *fileIDPath ) ( reply *
 		return
 	}
 	handlers.audit( c , logs.KindAdmin , "file uploaded" , fiber.Map{ "file_id": finished.ID , "size": finished.Size } )
-	handlers.Webhooks.EmitAs( webhookActor( c ) , models.EventFileUploaded , map[string]any{ "file_id": finished.ID , "user_id": finished.UserID , "name": finished.Name , "size": finished.Size } )
+	handlers.Webhooks.EmitAs( handlers.store( c ) , webhookActor( c ) , models.EventFileUploaded , map[string]any{ "file_id": finished.ID , "user_id": finished.UserID , "name": finished.Name , "size": finished.Size } )
 	row := newFileRow( finished )
 	reply = &row
 	return
@@ -421,7 +418,7 @@ func ( handlers *Handlers ) sendFile( c fiber.Ctx , file *models.File ) ( err er
 		err = notFound( c , "no such file" )
 		return
 	}
-	reader , open_err := models.OpenFile( handlers.cfg() , file )
+	reader , open_err := models.OpenFile( handlers.store( c ) , file )
 	if errors.Is( open_err , models.ErrFileMissing ) {
 		log.Printf( "[files] file %s has a record but not the right data on disk" , file.ID )
 		err = notFound( c , "no such file" )
@@ -472,7 +469,7 @@ func ( handlers *Handlers ) downloadMyFile( c fiber.Ctx , in *fileIDPath ) ( err
 //     reply_description="The file, always as an attachment",
 // )
 func ( handlers *Handlers ) downloadAnyFile( c fiber.Ctx , in *anyFileIDPath ) ( err error ) {
-	file , get_err := models.GetFile( handlers.Store , in.FileID )
+	file , get_err := models.GetFile( handlers.store( c ) , in.FileID )
 	if get_err != nil || file.Deleted() {
 		err = notFound( c , "no such file" )
 		return
@@ -532,13 +529,13 @@ func ( handlers *Handlers ) renameFile( c fiber.Ctx , file_id string , body rena
 	if own_only {
 		file , get_err = handlers.myFile( c , file_id )
 	} else {
-		file , get_err = models.GetFile( handlers.Store , file_id )
+		file , get_err = models.GetFile( handlers.store( c ) , file_id )
 	}
 	if get_err != nil {
 		err = refuse( fiber.StatusNotFound , "no such file" )
 		return
 	}
-	name , rename_err := models.RenameFile( handlers.Store , file.ID , body.Name , body.Expect )
+	name , rename_err := models.RenameFile( handlers.store( c ) , file.ID , body.Name , body.Expect )
 	var conflict_err *models.RenameConflictError
 	switch {
 	case errors.As( rename_err , &conflict_err ):
@@ -589,19 +586,19 @@ func ( handlers *Handlers ) deleteFile( c fiber.Ctx , file_id string , own_only 
 	if own_only {
 		file , get_err = handlers.myFile( c , file_id )
 	} else {
-		file , get_err = models.GetFile( handlers.Store , file_id )
+		file , get_err = models.GetFile( handlers.store( c ) , file_id )
 		if get_err == nil && file.Deleted() { get_err = db.ErrNotFound }
 	}
 	if get_err != nil {
 		err = refuse( fiber.StatusNotFound , "no such file" )
 		return
 	}
-	if models.DeleteFile( handlers.Store , file.ID , security.UserFrom( c ).ID ) != nil {
+	if models.DeleteFile( handlers.store( c ) , file.ID , security.UserFrom( c ).ID ) != nil {
 		err = refuse( fiber.StatusNotFound , "no such file" )
 		return
 	}
 	handlers.audit( c , logs.KindAdmin , "file deleted" , fiber.Map{ "file_id": file.ID , "user_id": file.UserID } )
-	handlers.Webhooks.EmitAs( webhookActor( c ) , models.EventFileDeleted , map[string]any{ "file_id": file.ID , "user_id": file.UserID , "name": file.Name } )
+	handlers.Webhooks.EmitAs( handlers.store( c ) , webhookActor( c ) , models.EventFileDeleted , map[string]any{ "file_id": file.ID , "user_id": file.UserID , "name": file.Name } )
 	reply = &okReply{ Ok: true }
 	return
 }
@@ -631,13 +628,13 @@ func ( handlers *Handlers ) restoreAnyFile( c fiber.Ctx , in *anyFileIDPath ) ( 
 func ( handlers *Handlers ) restoreFile( c fiber.Ctx , file_id string , as_admin bool ) ( reply *fileRow , err error ) {
 	user := security.UserFrom( c )
 	if as_admin == false {
-		existing , get_err := models.GetFile( handlers.Store , file_id )
+		existing , get_err := models.GetFile( handlers.store( c ) , file_id )
 		if get_err != nil || existing.UserID != user.ID {
 			err = refuse( fiber.StatusNotFound , models.ErrRestoreGone.Error() )
 			return
 		}
 	}
-	file , restore_err := models.RestoreFile( handlers.Store , handlers.cfg() , file_id , user.ID , as_admin )
+	file , restore_err := models.RestoreFile( handlers.store( c ) , handlers.cfg() , file_id , user.ID , as_admin )
 	if errors.Is( restore_err , models.ErrFileQuota ) {
 		err = refuse( fiber.StatusConflict , restore_err.Error() )
 		return

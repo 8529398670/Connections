@@ -48,7 +48,7 @@ func ( handlers *Handlers ) setGameFeatures( c fiber.Ctx , in *setGameFeaturesRe
 		err = refuse( fiber.StatusBadRequest , "missing_hint must be 0-3" )
 		return
 	}
-	features , set_err := models.SetPlayerFeatures( handlers.Store , security.UserFrom( c ).ID , in.UserID , models.FeatureChange{
+	features , set_err := models.SetPlayerFeatures( handlers.store( c ) , security.UserFrom( c ).ID , in.UserID , models.FeatureChange{
 		Hints:            in.Hints,
 		MissingHint:      in.MissingHint,
 		UnlimitedGuesses: in.UnlimitedGuesses,
@@ -73,16 +73,16 @@ func ( handlers *Handlers ) setGameFeatures( c fiber.Ctx , in *setGameFeaturesRe
 //     mcp="admin_user_results", read_only=True,
 // )
 func ( handlers *Handlers ) getUserResults( c fiber.Ctx , in *userIDPath ) ( reply *userResultsReply , err error ) {
-	if refused := actOnRefusal( models.MayActOn( handlers.Store , security.UserFrom( c ).ID , in.UserID ) , "read the results of" ); refused != nil {
+	if refused := actOnRefusal( models.MayActOn( handlers.store( c ) , security.UserFrom( c ).ID , in.UserID ) , "read the results of" ); refused != nil {
 		err = refused
 		return
 	}
-	user , get_err := models.GetUser( handlers.Store , in.UserID )
+	user , get_err := models.GetUser( handlers.store( c ) , in.UserID )
 	if get_err != nil {
 		err = refuse( fiber.StatusNotFound , "no such user" )
 		return
 	}
-	results , err := models.GetResults( handlers.Store , user.ID )
+	results , err := models.GetResults( handlers.store( c ) , user.ID )
 	if err != nil { return }
 	reply = &userResultsReply{ User: teamMember{ ID: user.ID , DisplayName: user.DisplayName } , Results: results }
 	return

@@ -37,7 +37,7 @@ const Play = {
     }
     if ( Puzzles.dates.length === 0 ) {
       Dom.show( Dom.get( "game-empty" ) , true );
-      Dom.show( Dom.get( "game-empty-admin" ) , this.me.role === "admin" );
+      Dom.show( Dom.get( "game-empty-admin" ) , App.isAdmin( this.me ) );
       Dom.show( Dom.get( "app" ) , false );
       return;
     }

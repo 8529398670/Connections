@@ -80,9 +80,9 @@ type randomDeckReply struct {
 // )
 func ( handlers *Handlers ) getGameSettings( c fiber.Ctx , in *apidoc.None ) ( reply *gameSettingsReply , err error ) {
 	user := security.UserFrom( c )
-	settings , err := models.GetSettings( handlers.Store , user.ID )
+	settings , err := models.GetSettings( handlers.store( c ) , user.ID )
 	if err != nil { return }
-	features , err := models.GetPlayerFeatures( handlers.Store , user.ID )
+	features , err := models.GetPlayerFeatures( handlers.store( c ) , user.ID )
 	if err != nil { return }
 	reply = &gameSettingsReply{ Features: features.View() }
 	if settings != nil { reply.Settings = settings.Values }
@@ -102,7 +102,7 @@ func ( handlers *Handlers ) saveGameSettings( c fiber.Ctx , in *saveGameSettings
 		err = refuse( fiber.StatusBadRequest , "unknown setting" )
 		return
 	}
-	if err = models.SaveSettings( handlers.Store , security.UserFrom( c ).ID , in.Settings ); err != nil { return }
+	if err = models.SaveSettings( handlers.store( c ) , security.UserFrom( c ).ID , in.Settings ); err != nil { return }
 	reply = &okReply{ Ok: true }
 	return
 }
@@ -116,7 +116,7 @@ func ( handlers *Handlers ) saveGameSettings( c fiber.Ctx , in *saveGameSettings
 //     mcp="game_list_games", read_only=True,
 // )
 func ( handlers *Handlers ) listGames( c fiber.Ctx , in *apidoc.None ) ( reply *listGamesReply , err error ) {
-	record , err := models.GetSavedGames( handlers.Store , security.UserFrom( c ).ID )
+	record , err := models.GetSavedGames( handlers.store( c ) , security.UserFrom( c ).ID )
 	if err != nil { return }
 	reply = &listGamesReply{ CurrentID: record.CurrentID , Games: models.SortedSavedGames( record ) }
 	return
@@ -149,7 +149,7 @@ func ( handlers *Handlers ) saveGame( c fiber.Ctx , in *saveGameRequest ) ( repl
 		err = refuse( fiber.StatusBadRequest , "invalid updated_at" )
 		return
 	}
-	stored , err := models.SaveGame( handlers.Store , security.UserFrom( c ).ID , &models.SavedGame{
+	stored , err := models.SaveGame( handlers.store( c ) , security.UserFrom( c ).ID , &models.SavedGame{
 		ID:        in.ID,
 		UpdatedAt: in.UpdatedAt,
 		State:     in.State,
@@ -168,7 +168,7 @@ func ( handlers *Handlers ) saveGame( c fiber.Ctx , in *saveGameRequest ) ( repl
 //     mcp="game_list_results", read_only=True,
 // )
 func ( handlers *Handlers ) listResults( c fiber.Ctx , in *apidoc.None ) ( reply *listResultsReply , err error ) {
-	results , err := models.GetResults( handlers.Store , security.UserFrom( c ).ID )
+	results , err := models.GetResults( handlers.store( c ) , security.UserFrom( c ).ID )
 	if err != nil { return }
 	reply = &listResultsReply{ Results: results }
 	return
@@ -193,7 +193,7 @@ func ( handlers *Handlers ) addResults( c fiber.Ctx , in *addResultsRequest ) ( 
 			return
 		}
 	}
-	added , err := models.AddResults( handlers.Store , security.UserFrom( c ).ID , in.Results )
+	added , err := models.AddResults( handlers.store( c ) , security.UserFrom( c ).ID , in.Results )
 	if err != nil { return }
 	reply = &addResultsReply{ Ok: true , Added: added }
 	return
@@ -207,7 +207,7 @@ func ( handlers *Handlers ) addResults( c fiber.Ctx , in *addResultsRequest ) ( 
 //     mcp="game_get_random_deck", read_only=True,
 // )
 func ( handlers *Handlers ) getRandomDeck( c fiber.Ctx , in *apidoc.None ) ( reply *randomDeckReply , err error ) {
-	deck , err := models.GetRandomDeck( handlers.Store , security.UserFrom( c ).ID )
+	deck , err := models.GetRandomDeck( handlers.store( c ) , security.UserFrom( c ).ID )
 	if err != nil { return }
 	reply = &randomDeckReply{ Cycle: deck.Cycle , Seen: deck.Seen }
 	return
@@ -228,7 +228,7 @@ func ( handlers *Handlers ) mergeRandomDeck( c fiber.Ctx , in *randomDeckRequest
 		err = refuse( fiber.StatusBadRequest , "invalid random deck" )
 		return
 	}
-	merged , err := models.MergeRandomDeck( handlers.Store , security.UserFrom( c ).ID , incoming )
+	merged , err := models.MergeRandomDeck( handlers.store( c ) , security.UserFrom( c ).ID , incoming )
 	if err != nil { return }
 	reply = &randomDeckReply{ Cycle: merged.Cycle , Seen: merged.Seen }
 	return

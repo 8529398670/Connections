@@ -8,7 +8,7 @@ const PuzzlesAdmin = {
   BATCH: 200,
 
   async init( me ) {
-    if ( me.role !== "admin" ) return;
+    if ( !App.isAdmin( me ) ) return;
     Dom.show( Dom.get( "puzzles-panel" ) , true );
     Dom.onSubmit( Dom.get( "puzzles-import-form" ) , this.onImport.bind( this ) );
     await this.refresh();

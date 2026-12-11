@@ -7,6 +7,7 @@ import (
 	sort "sort"
 	strings "strings"
 	time "time"
+	utf8 "unicode/utf8"
 
 	db "connections/server/db"
 	encryption "connections/server/encryption"
@@ -132,8 +133,9 @@ func ValidWebhook( name string , url string , events []string ) ( result bool ) 
 
 // ValidWebhookName is the name half of ValidWebhook, for a rename.
 func ValidWebhookName( name string ) ( result bool ) {
-	trimmed := strings.TrimSpace( name )
-	result = len( trimmed ) >= 1 && len( trimmed ) <= webhookNameMax
+	// Characters, not bytes: an 80-letter name in another script is still 80.
+	length := utf8.RuneCountInString( strings.TrimSpace( name ) )
+	result = length >= 1 && length <= webhookNameMax
 	return
 }
 
@@ -141,7 +143,8 @@ func ValidWebhookName( name string ) ( result bool ) {
 // webhooks.CheckURL's job here too.
 func ValidWebhookTarget( target WebhookTarget ) ( result bool ) {
 	url , events := target.URL , target.Events
-	if len( url ) < 1 || len( url ) > webhookURLMax || len( events ) == 0 { return }
+	length := utf8.RuneCountInString( url )
+	if length < 1 || length > webhookURLMax || len( events ) == 0 { return }
 	for _ , event := range events {
 		known := event == WebhookAllEvents
 		for _ , candidate := range WebhookEvents {
@@ -155,13 +158,13 @@ func ValidWebhookTarget( target WebhookTarget ) ( result bool ) {
 
 // CreateWebhook returns the signing secret exactly once, like a key: it can
 // be recovered by the server, but no route ever shows it again.
-func CreateWebhook( store *db.Store , secret_key string , name string , url string , events []string , created_by uint64 ) ( secret string , hook *Webhook , err error ) {
+func CreateWebhook( store *db.Store , name string , url string , events []string , created_by uint64 ) ( secret string , hook *Webhook , err error ) {
 	if ValidWebhook( name , url , events ) == false {
 		err = ErrBadWebhook
 		return
 	}
 	secret = "whsec_" + encryption.GenerateURLToken( 24 )
-	sealed , err := encryption.ChaChaEncryptString( encryption.SubKey( secret_key , encryption.PurposeWebhooks ) , secret )
+	sealed , err := encryption.ChaChaEncryptString( encryption.SubKey( store.Root() , encryption.PurposeWebhooks ) , secret )
 	if err != nil { return }
 	hook = &Webhook{
 		ID:        encryption.GenerateURLToken( 12 ),
@@ -180,8 +183,15 @@ func CreateWebhook( store *db.Store , secret_key string , name string , url stri
 }
 
 // OpenWebhookSecret is the signing secret in the clear, for the sender.
-func OpenWebhookSecret( hook *Webhook , secret_key string ) ( secret string , err error ) {
-	secret , err = encryption.ChaChaDecryptBase64String( encryption.SubKey( secret_key , encryption.PurposeWebhooks ) , hook.Secret )
+func OpenWebhookSecret( store *db.Store , hook *Webhook ) ( secret string , err error ) {
+	secret , err = openWebhookSecretWith( store.Root() , hook )
+	return
+}
+
+// openWebhookSecretWith opens a webhook's secret with root, the key of the
+// database the webhook is stored in.
+func openWebhookSecretWith( root string , hook *Webhook ) ( secret string , err error ) {
+	secret , err = encryption.ChaChaDecryptBase64String( encryption.SubKey( root , encryption.PurposeWebhooks ) , hook.Secret )
 	return
 }
 
@@ -278,9 +288,9 @@ func SetWebhookTarget( store *db.Store , webhook_id string , target WebhookTarge
 // and cannot come back. Each attempt is signed as it is sent, so a receiver
 // that refuses deliveries until it has the new secret gets them on a retry.
 // db.ErrNotFound when there is no such endpoint or it is deleted.
-func RotateWebhookSecret( store *db.Store , secret_key string , webhook_id string ) ( secret string , err error ) {
+func RotateWebhookSecret( store *db.Store , webhook_id string ) ( secret string , err error ) {
 	fresh := "whsec_" + encryption.GenerateURLToken( 24 )
-	sealed , err := encryption.ChaChaEncryptString( encryption.SubKey( secret_key , encryption.PurposeWebhooks ) , fresh )
+	sealed , err := encryption.ChaChaEncryptString( encryption.SubKey( store.Root() , encryption.PurposeWebhooks ) , fresh )
 	if err != nil { return }
 	err = store.UpdateValue( db.BucketWebhooks , []byte( webhook_id ) ,
 		func() any { return &Webhook{} } ,

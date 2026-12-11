@@ -65,10 +65,15 @@ const SyncStore = {
 
   async load( me ) {
     this.signedIn = Boolean( me && me.authenticated );
-    this.userId = this.signedIn ? me.id : null;
+    // Account ids repeat across instances, so the scope goes with the id.
+    // A bare number is what this browser kept before instances: the same id
+    // is the same person, whose unsynced games and results must not be
+    // wiped; the next save writes the scoped form.
+    this.userId = this.signedIn ? ( me.scope ? me.scope + ":" : "" ) + me.id : null;
 
     const owner = this.read( this.KEYS.owner , null );
-    if ( owner !== null && owner !== this.userId ) this.clearLocal();
+    const samePerson = owner === this.userId || ( this.signedIn && typeof owner === "number" && owner === me.id );
+    if ( owner !== null && !samePerson ) this.clearLocal();
 
     this.settings = this.read( this.KEYS.settings , null );
     this.games = this.read( this.KEYS.games , {} ) || {};

@@ -16,8 +16,10 @@ import (
 	fiber "github.com/gofiber/fiber/v3"
 
 	apidoc "connections/server/apidoc"
+	brand "connections/server/brand"
 	config "connections/server/config"
 	db "connections/server/db"
+	instances "connections/server/instances"
 	livereload "connections/server/livereload"
 	errorpage "connections/server/errorpage"
 	jobs "connections/server/jobs"
@@ -38,18 +40,22 @@ import (
 // rather than reaching for package-level globals is what makes the handlers
 // testable and keeps the wiring visible in main.go.
 type Handlers struct {
-	Store *db.Store
+	// Instances is control.db and every instance's database. A handler
+	// never reaches for one itself: it reads the one its request is bound
+	// to, handlers.store( c ) (spec INST-7). Only the owner's Instances
+	// screen works on the registry.
+	Instances *instances.Manager
 	// Settings is the running configuration: read it through cfg(), once per
 	// request, since config.yaml can change while the server runs.
 	Settings *config.Holder
 	Guard    *security.Guard
 	Language *language.Language
 	Static   *static.Server
-	Pins     *models.AttemptGuard[ uint64 ]
+	Pins     *models.AttemptGuard[ models.ScopedID ]
 	// Codes counts wrong two-factor codes per account, wherever they are
 	// typed. Six digits with a window of three steps would otherwise fall to
 	// a patient guesser.
-	Codes *models.AttemptGuard[ uint64 ]
+	Codes *models.AttemptGuard[ models.ScopedID ]
 	// Per name typed, not per account, so a lockout does not say which names
 	// are real; and per address, across names.
 	PasswordNames     *models.AttemptGuard[ string ]
@@ -76,8 +82,9 @@ type Handlers struct {
 	Webhooks *webhooks.Dispatcher
 	// Metrics counts requests for /metrics, set by main.go.
 	Metrics *metrics.Recorder
-	// LogStream is who has the Logs screen open with Live on, set by main.go.
-	LogStream *stream.Hub
+	// LogStreams is who has the Logs screen open with Live on, one hub per
+	// scope, set by main.go.
+	LogStreams *stream.Hubs
 	// ErrorPages is what a browser gets while the app is in maintenance mode,
 	// set by main.go. Nil is fine: everyone gets the JSON answer.
 	ErrorPages *errorpage.Pages
@@ -91,43 +98,80 @@ type Handlers struct {
 	MCPDoc []byte
 	// MCP is the /mcp server, with every tool registered, set by Register.
 	MCP *mcp.Server
-	// Puzzles is the game's library as the public routes serve it, loaded
-	// from the database in New and swapped after each import.
-	Puzzles *puzzles.Library
+	// Puzzles is the game's library as the public routes serve it, one per
+	// instance: read from that instance's database on first use and swapped
+	// after each import (puzzleSet).
+	Puzzles *puzzles.Libraries
 
 	uploads       models.UploadLocks
 	uiEventBudget eventBudget
 	readiness     readiness
 }
 
-func New( store *db.Store , settings *config.Holder , guard *security.Guard , lang *language.Language , static_server *static.Server , version string ) ( handlers *Handlers ) {
+func New( manager *instances.Manager , settings *config.Holder , guard *security.Guard , lang *language.Language , static_server *static.Server , version string ) ( handlers *Handlers ) {
 	handlers = &Handlers{
-		Store:    store,
+		Instances: manager,
 		Settings: settings,
 		Guard:    guard,
 		Language: lang,
 		Static:   static_server,
-		Pins:     models.NewAttemptGuard[ uint64 ]( models.AttemptMaxFailures ),
-		Codes:    models.NewAttemptGuard[ uint64 ]( models.AttemptMaxFailures ),
+		Pins:     models.NewAttemptGuard[ models.ScopedID ]( models.AttemptMaxFailures ),
+		Codes:    models.NewAttemptGuard[ models.ScopedID ]( models.AttemptMaxFailures ),
 		PasswordNames:     models.NewAttemptGuard[ string ]( models.AttemptMaxFailures ),
 		PasswordAddresses: models.NewAttemptGuard[ string ]( passwordAddressMaxFailures ),
 		Version:  version,
-		Puzzles:  &puzzles.Library{},
+		Puzzles:  &puzzles.Libraries{},
 	}
-	handlers.ReloadPuzzles()
 	return
 }
 
-// ReloadPuzzles reads the library out of the database and swaps it in. On a
-// read error the set already being served stays.
-func ( handlers *Handlers ) ReloadPuzzles() ( err error ) {
-	set , err := models.LoadPuzzleSet( handlers.Store )
+// ReloadPuzzles reads one instance's library out of its database and swaps
+// it in. On a read error the set already being served stays. scope is the
+// instance id: libraries are never shared between instances.
+func ( handlers *Handlers ) ReloadPuzzles( scope string , store *db.Store ) ( err error ) {
+	library , _ := handlers.Puzzles.For( scope , store )
+	set , err := models.LoadPuzzleSet( store )
 	if err != nil {
-		log.Printf( "[puzzles] could not load the library: %v" , err )
+		log.Printf( "[puzzles] could not load the library of %s: %v" , scope , err )
 		return
 	}
-	handlers.Puzzles.Swap( set )
-	log.Printf( "[puzzles] %d boards in the library" , set.Count() )
+	library.Swap( set )
+	log.Printf( "[puzzles] %d boards in the library of %s" , set.Count() , scope )
+	return
+}
+
+// puzzleSet is the library of the instance this request is bound to, loaded
+// on first use. The puzzle reads are public, because anyone can play signed
+// out: a signed-out request is bound to the instance the sign-in page is for
+// (Guard.HintScope: the instance_hint cookie /i/{scope} sets, or the only
+// instance when there is one), so a visitor plays that instance's boards and
+// never another's. Control has no library, and neither has a request that
+// resolves to no instance: both get an empty set.
+func ( handlers *Handlers ) puzzleSet( c fiber.Ctx ) ( set *puzzles.Set , err error ) {
+	store := security.BoundStore( c )
+	if store == nil {
+		scope := handlers.Guard.HintScope( c )
+		if scope == "" || scope == instances.ControlScope {
+			set , _ = puzzles.NewSet( nil )
+			return
+		}
+		bound , bind_err := handlers.Guard.BindScope( c , scope )
+		if bind_err != nil {
+			set , _ = puzzles.NewSet( nil )
+			return
+		}
+		store = bound
+	}
+	scope := security.ScopeFrom( c )
+	if scope == instances.ControlScope {
+		set , _ = puzzles.NewSet( nil )
+		return
+	}
+	library , loaded := handlers.Puzzles.For( scope , store )
+	if loaded == false {
+		if err = handlers.ReloadPuzzles( scope , store ); err != nil { return }
+	}
+	set = library.Current()
 	return
 }
 
@@ -183,6 +227,7 @@ func ( handlers *Handlers ) Register( app *fiber.App ) {
 	// a page; the link is spent by the POST that page sends when the person
 	// confirms. See auth.go and join.go.
 	app.Get( "/login/*" , handlers.ShowLoginPage )
+	app.Get( "/i/:scope" , handlers.ShowInstanceSignIn )
 	app.Get( "/join/*" , handlers.ShowJoinPage )
 	// Every board has its own address, /daily/<date>; the page reads the date.
 	app.Get( "/daily/*" , handlers.Static.ServeIndex )
@@ -195,6 +240,7 @@ func ( handlers *Handlers ) Register( app *fiber.App ) {
 	// the API in another shape, not a wider one.
 	mcp_server := mcp.New( handlers.Settings.Boot().ProjectName , handlers.Version )
 	handlers.registerMCPTools( mcp_server )
+	mcp_server.Instructions = handlers.mcpInstructions
 	handlers.MCP = mcp_server
 
 	handlers.mountDeclared( app )
@@ -211,6 +257,11 @@ func ( handlers *Handlers ) Register( app *fiber.App ) {
 		err = apidoc.Refuse( c , fiber.StatusNotFound , "not found" , "" )
 		return
 	} )
+
+	// The icon in every size, the web manifest and /js/brand.js, made from
+	// app.name, app.accent and app.initials (server/brand). Before the
+	// catch-all, so they win over any file of the same name.
+	brand.New( handlers.Settings , handlers.Static.FS() ).Register( app )
 
 	// Catch-all static serving. Must be registered last -- it matches every
 	// remaining path, so anything added after this line never runs.
@@ -316,5 +367,12 @@ func jsonObjects[ T any ]( rows []T ) ( objects []map[string]any , err error ) {
 	if err != nil { return }
 	err = json.Unmarshal( encoded , &objects )
 	if objects == nil { objects = []map[string]any{} }
+	return
+}
+
+// store is the one database this request may read: its own instance's, or
+// control.db on the owner's own screens (security.StoreFrom).
+func ( handlers *Handlers ) store( c fiber.Ctx ) ( store *db.Store ) {
+	store = security.StoreFrom( c )
 	return
 }

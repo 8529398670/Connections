@@ -45,7 +45,7 @@ func newMonitored( t *testing.T , logging bool ) ( fixture *monitored ) {
 	handlers.Logs = logger
 	handlers.Metrics = metrics.New()
 
-	app := fiber.New( fiber.Config{ ErrorHandler: middleware.NewErrorHandler( nil ) } )
+	app := fiber.New( fiber.Config{ ErrorHandler: middleware.NewErrorHandler( nil , nil ) } )
 	app.Use( middleware.RequestID() )
 	app.Use( middleware.Metrics( handlers.Metrics ) )
 	app.Use( middleware.Recover( settings ) )
@@ -157,7 +157,8 @@ func TestReadyAnswersOnlyYesOrNo( t *testing.T ) {
 
 func TestReadySaysNoOnABrokenDatabaseAndShrugsOffAPanic( t *testing.T ) {
 	fixture := newMonitored( t , false )
-	fixture.store.Close()
+	// Readiness reads control.db, which every sign-in passes through.
+	fixture.handlers.Instances.Control().Close()
 	if response , _ := fixture.get( t , "/api/ready" , nil ); response.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf( "closed database: %d" , response.StatusCode )
 	}

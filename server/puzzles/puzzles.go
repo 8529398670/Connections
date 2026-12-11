@@ -16,6 +16,7 @@ import (
 	fmt "fmt"
 	sort "sort"
 	strings "strings"
+	sync "sync"
 	atomic "sync/atomic"
 	time "time"
 )
@@ -180,3 +181,42 @@ func ( library *Library ) Current() ( set *Set ) {
 }
 
 func ( library *Library ) Swap( set *Set ) { library.current.Store( set ) }
+
+// Libraries holds one Library per scope (an instance id). Every instance has
+// its own puzzles bucket, so its own library: an import in one instance must
+// never show in another. A library remembers which open database it was
+// read from (owner, an opaque handle such as the *db.Store): when the
+// instance's database is reopened, after a restore for example, the next
+// reader loads it again rather than serving what the old one held.
+type Libraries struct {
+	mu      sync.Mutex
+	byScope map[string]*scopedLibrary
+}
+
+type scopedLibrary struct {
+	owner   any
+	library *Library
+}
+
+// For is the library of scope as read from owner. loaded is false when it
+// has not been read from owner yet: the caller loads it and calls Swap.
+func ( libraries *Libraries ) For( scope string , owner any ) ( library *Library , loaded bool ) {
+	libraries.mu.Lock()
+	defer libraries.mu.Unlock()
+	if libraries.byScope == nil { libraries.byScope = map[string]*scopedLibrary{} }
+	entry := libraries.byScope[ scope ]
+	if entry == nil || entry.owner != owner {
+		entry = &scopedLibrary{ owner: owner , library: &Library{} }
+		libraries.byScope[ scope ] = entry
+	}
+	library = entry.library
+	loaded = library.current.Load() != nil
+	return
+}
+
+// Drop forgets scope's library, so the next reader loads it again.
+func ( libraries *Libraries ) Drop( scope string ) {
+	libraries.mu.Lock()
+	defer libraries.mu.Unlock()
+	delete( libraries.byScope , scope )
+}

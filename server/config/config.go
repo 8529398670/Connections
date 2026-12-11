@@ -39,6 +39,7 @@ import (
 	runtime "runtime"
 	strings "strings"
 	time "time"
+	unicode "unicode"
 
 	yaml "gopkg.in/yaml.v3"
 )
@@ -57,6 +58,11 @@ const (
 	ConfigDirName     = "config"
 	ConfigFileName    = "config.yaml"
 	DatabaseFileName  = "app.db"
+	// ControlFileName and InstancesDirName are the layout since instances:
+	// control.db, and instances/<iid>/app.db beneath it. DatabaseFileName is
+	// the single top-level file from before.
+	ControlFileName   = "control.db"
+	InstancesDirName  = "instances"
 	ControlSocketName = "control.sock"
 	StorageDirName    = "storage"
 	// FilesDirName is inside storage, so backups carry finished files.
@@ -112,6 +118,7 @@ type File struct {
 	Logs   LogsSection   `yaml:"logs"`
 	Backups BackupsSection `yaml:"backups"`
 	Puzzles PuzzlesSection `yaml:"puzzles"`
+	Instances InstancesSection `yaml:"instances"`
 	Metrics MetricsSection `yaml:"metrics"`
 	Webhooks WebhooksSection `yaml:"webhooks"`
 	Files    FilesSection    `yaml:"files"`
@@ -123,6 +130,9 @@ type AppSection struct {
 	Name        string `yaml:"name"`
 	Repo        string `yaml:"repo"`
 	Description string `yaml:"description"`
+	Accent      string `yaml:"accent"`
+	Initials    string `yaml:"initials"`
+	Look        string `yaml:"look"`
 	ShowAbout   bool   `yaml:"show_about"`
 }
 
@@ -176,6 +186,18 @@ type LogsSection struct {
 	StaticAssets      bool `yaml:"static_assets"`
 	UIClicks          bool `yaml:"ui_clicks"`
 	Echo              bool `yaml:"echo"`
+}
+
+// InstancesSection is config.yaml's instances section: the defaults every
+// instance in this server gets, and how the owner's side is guarded (spec
+// 14-instances.md).
+type InstancesSection struct {
+	OwnerTwoFactorRequired   bool  `yaml:"owner_two_factor_required"`
+	PurgeAfterDays           int   `yaml:"purge_after_days"`
+	MaxOpen                  int   `yaml:"max_open"`
+	DefaultMaxAccounts       int   `yaml:"default_max_accounts"`
+	DefaultStorageBytes      int   `yaml:"default_storage_bytes"`
+	DefaultRequestsPerMinute int   `yaml:"default_requests_per_minute"`
 }
 
 type BackupsSection struct {
@@ -383,6 +405,12 @@ type Config struct {
 	Repo string
 	// Description is app.description.
 	Description string
+	// Accent and Initials are app.accent and app.initials as written: empty
+	// means worked out from the name (server/brand). Look is app.look:
+	// style1 or style2, empty meaning style1.
+	Accent   string
+	Initials string
+	Look     string
 	// ShowAbout is app.show_about: About in the menu.
 	ShowAbout bool
 
@@ -409,6 +437,9 @@ type Config struct {
 	Backups BackupsConfig
 	// Puzzles is the daily download of new boards; see server/puzzles/fetch.go.
 	Puzzles PuzzlesConfig
+	// Instances is config.yaml's instances section, resolved; see
+	// server/instances.
+	Instances InstancesConfig
 	// Webhooks is how outbound webhooks are sent; see server/webhooks.
 	Webhooks WebhooksConfig
 	// Files is how uploads are limited; see models/file.go.
@@ -470,6 +501,17 @@ type WebhooksConfig struct {
 	Enabled             bool
 	Timeout             time.Duration
 	AllowPrivateTargets bool
+}
+
+// InstancesConfig is config.yaml's instances section, resolved. Zero in a
+// Default* limit means no limit.
+type InstancesConfig struct {
+	OwnerTwoFactorRequired   bool
+	PurgeAfter               time.Duration
+	MaxOpen                  int
+	DefaultMaxAccounts       int
+	DefaultStorageBytes      int64
+	DefaultRequestsPerMinute int
 }
 
 // BackupsConfig is config.yaml's backups section, resolved. Dir is where every
@@ -546,6 +588,26 @@ func Locate() ( path string , exists bool ) {
 		path = absolute
 	}
 	exists = isFile( path )
+	return
+}
+
+// hasData reports whether app_dir holds data that a new secret key could not
+// read: the legacy top-level database, control.db, or any entry under
+// instances/. found names what it saw, for the error message.
+func hasData( app_dir string , database_path string ) ( found string , result bool ) {
+	control := filepath.Join( app_dir , ControlFileName )
+	instances := filepath.Join( app_dir , InstancesDirName )
+	switch {
+	case isFile( database_path ):
+		found = database_path
+	case isFile( control ):
+		found = control
+	default:
+		if entries , err := os.ReadDir( instances ); err == nil && len( entries ) > 0 {
+			found = instances
+		}
+	}
+	result = found != ""
 	return
 }
 
@@ -725,6 +787,9 @@ func ( file *File ) Validate() ( err error ) {
 	check( validRepo( file.App.Repo ) ,
 		"app.repo %q must be empty or a repository address like https://github.com/you/app (https, no query)" , file.App.Repo )
 	check( len( file.App.Description ) <= 500 , "app.description must be 500 characters or fewer" )
+	check( validAccent( file.App.Accent ) , "app.accent %q must be empty or a color like #4338ca" , file.App.Accent )
+	check( validInitials( file.App.Initials ) , "app.initials %q must be empty or one to three letters or digits" , file.App.Initials )
+	check( file.App.Look == "" || file.App.Look == "style1" || file.App.Look == "style2" , "app.look %q must be style1 or style2" , file.App.Look )
 
 	server := file.Server
 	check( strings.TrimSpace( server.Host ) != "" , "server.host must not be empty" )
@@ -768,6 +833,12 @@ func ( file *File ) Validate() ( err error ) {
 	check( file.Files.QuotaBytesPerUser > 0 , "files.quota_bytes_per_user must be positive" )
 	check( file.Files.AbandonedUploadHours > 0 , "files.abandoned_upload_hours must be positive" )
 	check( file.Files.Enabled == false || server.BodyLimitBytes >= FileChunkBytes , "server.body_limit_bytes must be at least %d while files.enabled is on: that is the size of one piece of an upload" , FileChunkBytes )
+	instances := file.Instances
+	check( instances.PurgeAfterDays >= 1 , "instances.purge_after_days must be at least 1, got %d" , instances.PurgeAfterDays )
+	check( instances.MaxOpen >= 1 , "instances.max_open must be at least 1, got %d" , instances.MaxOpen )
+	check( instances.DefaultMaxAccounts >= 0 , "instances.default_max_accounts must be 0 (no limit) or more" )
+	check( instances.DefaultStorageBytes >= 0 , "instances.default_storage_bytes must be 0 (no limit) or more" )
+	check( instances.DefaultRequestsPerMinute >= 0 , "instances.default_requests_per_minute must be 0 (no limit) or more" )
 	backups := file.Backups
 	check( backups.IntervalHours >= 1 , "backups.interval_hours must be at least 1, got %d" , backups.IntervalHours )
 	check( backups.Keep >= 1 , "backups.keep must be at least 1, got %d" , backups.Keep )
@@ -867,6 +938,30 @@ func validRepo( value string ) ( result bool ) {
 	result = err == nil && parsed.Scheme == "https" && parsed.Host != "" &&
 		parsed.RawQuery == "" && parsed.Fragment == "" && parsed.User == nil &&
 		strings.ContainsAny( value , " \n\r\t\"<>" ) == false
+	return
+}
+
+// validAccent is brand.ValidAccent, here because server/brand imports this
+// package: empty, or #rrggbb.
+func validAccent( value string ) ( result bool ) {
+	if value == "" { return true }
+	if len( value ) != 7 || value[ 0 ] != '#' { return }
+	for _ , char := range strings.ToLower( value[ 1: ] ) {
+		if strings.ContainsRune( "0123456789abcdef" , char ) == false { return }
+	}
+	result = true
+	return
+}
+
+// validInitials is brand.ValidInitials: empty, or one to three letters or
+// digits.
+func validInitials( value string ) ( result bool ) {
+	runes := []rune( value )
+	if len( runes ) > 3 { return }
+	for _ , char := range runes {
+		if unicode.IsLetter( char ) == false && unicode.IsDigit( char ) == false { return }
+	}
+	result = true
 	return
 }
 
@@ -1145,6 +1240,9 @@ func build( file *File , path string , paths Paths , secret_key string ) ( cfg *
 		LiveReload:     file.Server.LiveReload,
 		Repo:           cleanRepo( file.App.Repo ),
 		Description:    file.App.Description,
+		Accent:         file.App.Accent,
+		Initials:       file.App.Initials,
+		Look:           file.App.Look,
 		ShowAbout:      file.App.ShowAbout,
 		MetricsEnabled: file.Metrics.Enabled,
 
@@ -1185,6 +1283,14 @@ func build( file *File , path string , paths Paths , secret_key string ) ( cfg *
 			AbandonedAfter:    time.Duration( file.Files.AbandonedUploadHours ) * time.Hour,
 			Dir:               filepath.Join( paths.AppDir , StorageDirName , FilesDirName ),
 			UploadsDir:        filepath.Join( paths.AppDir , UploadsDirName ),
+		},
+		Instances: InstancesConfig{
+			OwnerTwoFactorRequired:   file.Instances.OwnerTwoFactorRequired,
+			PurgeAfter:               time.Duration( file.Instances.PurgeAfterDays ) * 24 * time.Hour,
+			MaxOpen:                  file.Instances.MaxOpen,
+			DefaultMaxAccounts:       file.Instances.DefaultMaxAccounts,
+			DefaultStorageBytes:      int64( file.Instances.DefaultStorageBytes ),
+			DefaultRequestsPerMinute: file.Instances.DefaultRequestsPerMinute,
 		},
 		Backups: BackupsConfig{
 			Enabled:  file.Backups.Enabled,

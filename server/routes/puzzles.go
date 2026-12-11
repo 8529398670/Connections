@@ -37,8 +37,10 @@ type puzzleIndexReply struct {
 //         "oldest and newest dates, empty while the library is empty.",
 // )
 func ( handlers *Handlers ) listPuzzles( c fiber.Ctx , in *apidoc.None ) ( reply *puzzleIndexReply , err error ) {
+	set , err := handlers.puzzleSet( c )
+	if err != nil { return }
 	reply = &puzzleIndexReply{}
-	reply.First , reply.Latest , reply.Puzzles = handlers.Puzzles.Current().Index()
+	reply.First , reply.Latest , reply.Puzzles = set.Index()
 	return
 }
 
@@ -58,7 +60,9 @@ func ( handlers *Handlers ) getPuzzle( c fiber.Ctx , in *puzzleDatePath ) ( repl
 		err = refuse( fiber.StatusBadRequest , "invalid date" )
 		return
 	}
-	reply = handlers.Puzzles.Current().ByDate( in.Date )
+	set , err := handlers.puzzleSet( c )
+	if err != nil { return }
+	reply = set.ByDate( in.Date )
 	if reply == nil {
 		err = refuse( fiber.StatusNotFound , "no puzzle for that date" )
 		return
@@ -100,16 +104,18 @@ func ( handlers *Handlers ) importPuzzles( c fiber.Ctx , in *importPuzzlesReques
 	if in.FileID != "" {
 		if entries , err = handlers.readPuzzleFile( c , in.FileID ); err != nil { return }
 	}
-	report , err := models.ImportPuzzles( handlers.Store , entries , in.Replace )
+	report , err := models.ImportPuzzles( handlers.store( c ) , entries , in.Replace )
 	if err != nil { return }
 	report.Total = len( entries )
-	if err = handlers.ReloadPuzzles(); err != nil { return }
-	library := handlers.Puzzles.Current().Count()
+	if err = handlers.ReloadPuzzles( security.ScopeFrom( c ) , handlers.store( c ) ); err != nil { return }
+	set , err := handlers.puzzleSet( c )
+	if err != nil { return }
+	library := set.Count()
 	detail := fiber.Map{ "added": report.Added , "replaced": report.Replaced , "kept": report.Kept , "dropped": report.Dropped , "library": library }
 	if in.FileID != "" { detail[ "file_id" ] = in.FileID }
 	handlers.audit( c , logs.KindAdmin , "puzzles imported" , detail )
 	if handlers.Webhooks != nil {
-		handlers.Webhooks.EmitAs( webhookActor( c ) , models.EventPuzzlesImported , map[string]any{
+		handlers.Webhooks.EmitAs( handlers.store( c ) , webhookActor( c ) , models.EventPuzzlesImported , map[string]any{
 			"added": report.Added , "replaced": report.Replaced , "library": library,
 		} )
 	}
@@ -127,7 +133,9 @@ func ( handlers *Handlers ) importPuzzles( c fiber.Ctx , in *importPuzzlesReques
 //     mcp_http="Answers a file to save; GET /api/puzzles/{date} reads one board.",
 // )
 func ( handlers *Handlers ) exportPuzzles( c fiber.Ctx , in *apidoc.None ) ( reply *puzzleExport , err error ) {
-	list := puzzleExport( handlers.Puzzles.Current().All() )
+	set , err := handlers.puzzleSet( c )
+	if err != nil { return }
+	list := puzzleExport( set.All() )
 	if list == nil { list = puzzleExport{} }
 	name := "puzzles-" + time.Now().UTC().Format( "2006-01-02" ) + ".json"
 	handlers.audit( c , logs.KindAdmin , "puzzles exported" , fiber.Map{ "library": len( list ) } )
@@ -145,7 +153,7 @@ func ( handlers *Handlers ) readPuzzleFile( c fiber.Ctx , file_id string ) ( ent
 		err = refuse( fiber.StatusNotFound , "file uploads are switched off; send puzzles inline" )
 		return
 	}
-	file , get_err := models.GetFile( handlers.Store , file_id )
+	file , get_err := models.GetFile( handlers.store( c ) , file_id )
 	if get_err != nil || file.Deleted() || file.UserID != security.UserFrom( c ).ID || file.State != models.FileReady {
 		err = refuse( fiber.StatusNotFound , "no such file" )
 		return
@@ -154,7 +162,7 @@ func ( handlers *Handlers ) readPuzzleFile( c fiber.Ctx , file_id string ) ( ent
 		err = refuse( fiber.StatusBadRequest , "that file is too big to be a puzzle list" )
 		return
 	}
-	reader , open_err := models.OpenFile( handlers.cfg() , file )
+	reader , open_err := models.OpenFile( handlers.store( c ) , file )
 	if open_err != nil {
 		err = open_err
 		return
