@@ -74,6 +74,7 @@ const GameSettings = {
   },
 
   set( name , value ) {
+    if ( SyncStore.viewing ) return; // a view link changes nothing (play.js)
     this.values[ name ] = value;
     if ( this.inputs[ name ] ) this.inputs[ name ].checked = value;
     if ( name === "dark_mode" ) this.applyTheme();

@@ -10,8 +10,13 @@
 //             at the next signed-in visit
 //   random    what the Random button has dealt: the higher cycle wins, and
 //             the same cycle is combined (see models/connections_random.go)
+//
+// Opened through a view link (me.viewing) the account is only looked at: its
+// data is read from the server into memory, this browser's own copy is
+// neither read, cleared nor written, and nothing is sent back.
 const SyncStore = {
   signedIn: false,
+  viewing: false,
   userId: null,
   settings: null,   // { values: { name: bool } } or null
   games: {},        // id -> { id , updated_at , state }
@@ -37,6 +42,7 @@ const SyncStore = {
   // Storage can throw (private windows, quotas, blocked site data), and the
   // game has to keep working when it does -- it just stops remembering.
   read( key , fallback ) {
+    if ( this.viewing ) return fallback;
     try {
       const raw = window.localStorage.getItem( key );
       return raw ? JSON.parse( raw ) : fallback;
@@ -46,6 +52,7 @@ const SyncStore = {
   },
 
   write( key , value ) {
+    if ( this.viewing ) return;
     try {
       window.localStorage.setItem( key , JSON.stringify( value ) );
     } catch ( error ) {
@@ -57,6 +64,7 @@ const SyncStore = {
   // since ended -- already lives on the server. Drop this browser's copy
   // rather than show one person's games and stats to whoever is here now.
   clearLocal() {
+    if ( this.viewing ) return;
     const keys = this.KEYS;
     Object.keys( keys ).forEach( function ( name ) {
       try { window.localStorage.removeItem( keys[ name ] ); } catch ( error ) { /* see read() */ }
@@ -65,6 +73,7 @@ const SyncStore = {
 
   async load( me ) {
     this.signedIn = Boolean( me && me.authenticated );
+    this.viewing = Boolean( this.signedIn && me.viewing );
     // Account ids repeat across instances, so the scope goes with the id.
     // A bare number is what this browser kept before instances: the same id
     // is the same person, whose unsynced games and results must not be
@@ -92,7 +101,7 @@ const SyncStore = {
       this.mergeRandom( replies[ 3 ] );
       this.write( this.KEYS.owner , this.userId );
       this.persist();
-      this.schedulePush( this.PUSH_DELAY_MS );
+      if ( !this.viewing ) this.schedulePush( this.PUSH_DELAY_MS );
     } catch ( error ) {
       // Offline, or the server hiccupped: play on from the local copy. The
       // next load merges again, and saves keep trying in the meantime.
@@ -104,7 +113,7 @@ const SyncStore = {
       this.settings = { values: remote };
       return;
     }
-    if ( this.settings && this.settings.values ) {
+    if ( this.settings && this.settings.values && !this.viewing ) {
       Api.saveGameSettings( this.settings.values ).catch( function () {} );
     }
   },
@@ -141,7 +150,7 @@ const SyncStore = {
       return Object.assign( {} , result , { synced: true } );
     } ).concat( unsynced );
 
-    for ( let start = 0; start < unsynced.length; start += 100 ) {
+    for ( let start = 0; start < unsynced.length && !this.viewing; start += 100 ) {
       const batch = unsynced.slice( start , start + 100 );
       try {
         await Api.addResults( batch.map( this.stripResult ) );
@@ -196,6 +205,7 @@ const SyncStore = {
   },
 
   saveSettings( values ) {
+    if ( this.viewing ) return;
     this.settings = { values: Object.assign( {} , values ) };
     this.write( this.KEYS.settings , this.settings );
     if ( this.signedIn ) Api.saveGameSettings( this.settings.values ).catch( function () {} );
@@ -204,6 +214,7 @@ const SyncStore = {
   // Saved locally at once; sent to the server a moment later, so a burst of
   // taps becomes one request instead of one per tap.
   saveGame( state , makeCurrent ) {
+    if ( this.viewing ) return;
     this.games[ state.id ] = { id: state.id , updated_at: state.updated_at , state: state };
     if ( makeCurrent ) this.currentId = state.id;
     this.prune();
@@ -222,7 +233,7 @@ const SyncStore = {
   // keepalive is for the tab closing: the browser finishes the request after
   // the page is gone.
   flush( keepalive ) {
-    if ( this.signedIn === false ) return;
+    if ( this.signedIn === false || this.viewing ) return;
     window.clearTimeout( this.pushTimer );
     const self = this;
     const ids = Object.keys( this.dirty );
@@ -239,6 +250,7 @@ const SyncStore = {
   },
 
   addResult( result ) {
+    if ( this.viewing ) return;
     const exists = this.results.some( function ( entry ) { return entry.game_id === result.game_id; } );
     if ( exists ) return;
     const entry = Object.assign( {} , result , { synced: false } );
@@ -279,13 +291,14 @@ const SyncStore = {
   // Called by random.js after every deal, and after it runs out and starts
   // a new cycle.
   saveRandom( deck , keepalive ) {
+    if ( this.viewing ) return;
     this.random = this.cleanDeck( deck );
     this.write( this.KEYS.random , this.random );
     this.pushRandom( keepalive );
   },
 
   pushRandom( keepalive ) {
-    if ( this.signedIn === false ) return;
+    if ( this.signedIn === false || this.viewing ) return;
     const self = this;
     Api.mergeRandomDeck( this.random , keepalive ).then( function ( merged ) {
       self.random = self.cleanDeck( merged );

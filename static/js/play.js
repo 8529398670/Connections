@@ -15,9 +15,15 @@ const Play = {
   // alert (0 never), and allow Unlimited guessing. A switched-off feature is
   // not drawn at all. Signed-out players get the defaults below.
   features: { hints: true , missingHint: 1 , unlimited: false },
+  // Opened through a view link: the boards are shown as the player left
+  // them and nothing can be moved, guessed, dealt or saved. The buttons for
+  // those carry data-play (hidden in style.css); the checks below refuse
+  // the taps and keys that reach them anyway.
+  viewing: false,
 
   async init( me ) {
     this.me = me || { authenticated: false };
+    this.viewing = Boolean( this.me.authenticated && this.me.viewing );
     await SyncStore.load( this.me );
     const features = SyncStore.features;
     if ( this.me.authenticated && features ) {
@@ -122,11 +128,12 @@ const Play = {
     this.busy = false;
     this.renderHeader();
     this.syncUrl( history || "push" );
-    if ( Game.playing() && document.hidden === false ) Game.startClock();
+    if ( Game.playing() && document.hidden === false && !this.viewing ) Game.startClock();
     this.render();
   },
 
   random() {
+    if ( this.viewing ) return;
     const date = Random.deal( Game.meta ? Game.meta.id : null );
     if ( date !== null ) this.open( date , "random" , "push" );
   },
@@ -147,6 +154,7 @@ const Play = {
   // A board nobody has touched is not worth a saved game: opening it again
   // deals the same opening board anyway.
   save( makeCurrent ) {
+    if ( this.viewing ) return;
     if ( Game.meta === null || ( Game.started() === false && Game.playing() ) ) return;
     SyncStore.saveGame( Game.serialize() , makeCurrent );
   },
@@ -186,19 +194,19 @@ const Play = {
   // --- moves -----------------------------------------------------------------
 
   toggle( tile ) {
-    if ( this.busy || Game.toggle( tile ).changed === false ) return;
+    if ( this.viewing || this.busy || Game.toggle( tile ).changed === false ) return;
     this.save( true );
     this.render();
   },
 
   shuffle() {
-    if ( this.busy || Game.shuffle().changed === false ) return;
+    if ( this.viewing || this.busy || Game.shuffle().changed === false ) return;
     this.save( true );
     this.render();
   },
 
   deselect() {
-    if ( this.busy || Game.deselectAll().changed === false ) return;
+    if ( this.viewing || this.busy || Game.deselectAll().changed === false ) return;
     this.save( true );
     this.render();
   },
@@ -206,7 +214,7 @@ const Play = {
   // The guess is decided at once; the board on screen is only redrawn after
   // the tiles have hopped (and shaken, for a miss),.
   async submit() {
-    if ( this.busy || Game.playing() === false || Game.selected.length !== 4 ) return;
+    if ( this.viewing || this.busy || Game.playing() === false || Game.selected.length !== 4 ) return;
     const picked = Game.selected.slice();
     const outcome = Game.submit( { unlimited: this.unlimitedOn() } );
     if ( outcome.changed === false ) {
@@ -246,7 +254,7 @@ const Play = {
   },
 
   playAgain() {
-    if ( Game.meta === null || this.busy ) return;
+    if ( this.viewing || Game.meta === null || this.busy ) return;
     Game.reset();
     this.save( true );
     if ( document.hidden === false ) Game.startClock();
@@ -255,13 +263,13 @@ const Play = {
   },
 
   async reset() {
-    if ( Game.meta === null || this.busy ) return;
+    if ( this.viewing || Game.meta === null || this.busy ) return;
     if ( await Menu.confirm( "menu.confirm_reset" , "menu.reset_yes" ) === false ) return;
     this.playAgain();
   },
 
   hint() {
-    if ( this.features.hints === false || this.busy || Game.playing() === false ) return;
+    if ( this.viewing || this.features.hints === false || this.busy || Game.playing() === false ) return;
     if ( Game.hint() === null ) {
       this.toast( I18n.get( "game.hint_none" ) );
       return;
@@ -281,7 +289,7 @@ const Play = {
     if ( name === "share" ) return this.share();
     if ( name === "stats" ) return Stats.open();
     if ( name === "help" ) return Menu.open( "help-dialog" );
-    if ( name === "settings" ) return Menu.open( "settings-dialog" );
+    if ( name === "settings" && this.viewing === false ) return Menu.open( "settings-dialog" );
   },
 
   // A finished board shares its result; one under way shares its link.
@@ -346,7 +354,7 @@ const Play = {
         Game.pauseClock();
         Play.save( false );
         SyncStore.flush( true );
-      } else if ( Game.playing() ) {
+      } else if ( Game.playing() && !Play.viewing ) {
         Game.startClock();
       }
     } );
