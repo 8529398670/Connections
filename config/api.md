@@ -5030,6 +5030,7 @@ The disk, and each instance's share
 |---|---|---|---|
 | GET | [`/api/admin/puzzles/export`](#get-apiadminpuzzlesexport) | Export the puzzle library | browser session or API key, admins |
 | POST | [`/api/admin/puzzles/import`](#post-apiadminpuzzlesimport) | Import puzzles | browser session or API key, admins |
+| GET | [`/api/categories`](#get-apicategories) | Every puzzle's categories | anyone |
 | GET | [`/api/puzzles`](#get-apipuzzles) | Which days have a puzzle | anyone |
 | GET | [`/api/puzzles/{date}`](#get-apipuzzlesdate) | One day's puzzle | anyone |
 
@@ -5080,6 +5081,23 @@ Add puzzles to the library, from file_id (a JSON list you uploaded through Files
 | `library` | integer | yes |  |  |
 | `replaced` | integer | yes |  |  |
 | `total` | integer | yes |  |  |
+
+### GET /api/categories
+
+Every puzzle's categories
+
+Every board up to today, oldest first, with its date, number and four groups (level 0 easiest to 3 trickiest, name and four words). The answers are included.
+
+|  |  |
+|---|---|
+| Who may call | anyone |
+| Errors | 429, 503 |
+
+**Reply 200**: Success
+
+| Field | Type | Required | Limits | Description |
+|---|---|---|---|---|
+| `puzzles` | array of [`Puzzle`](#puzzle) | yes |  |  |
 
 ### GET /api/puzzles
 

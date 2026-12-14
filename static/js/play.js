@@ -35,6 +35,7 @@ const Play = {
       };
     }
     MenuNav.init();
+    Categories.init();
     try {
       await Puzzles.load();
     } catch ( error ) {
@@ -283,6 +284,7 @@ const Play = {
   async action( name ) {
     if ( name === "random" ) return this.random();
     if ( name === "archive" ) return Archive.open( Game.meta ? Game.meta.id : null );
+    if ( name === "categories" ) return Nav.go( "/categories" );
     if ( name === "today" ) return this.open( Puzzles.todays() , "calendar" , "push" );
     if ( name === "hint" ) return this.hint();
     if ( name === "reset" ) return this.reset();

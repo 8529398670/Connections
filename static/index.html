@@ -60,6 +60,9 @@
           <button class="icon-button wide-only" type="button" data-action="archive" data-i18n-attr="aria-label:menu.archive,title:menu.archive">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>
           </button>
+          <button class="icon-button wide-only" type="button" data-action="categories" data-i18n-attr="aria-label:menu.categories,title:menu.categories">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5h7.5l9.5 9.5-7 7-9.5-9.5z" /><circle class="dot" cx="8" cy="9" r="1.4" /></svg>
+          </button>
           <button class="icon-button" type="button" data-action="hint" data-play data-i18n-attr="aria-label:menu.hint,title:menu.hint">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2v.5h5V16c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" /></svg>
           </button>
@@ -81,6 +84,7 @@
           <button type="button" role="menuitem" data-action="today" data-i18n="menu.today"></button>
           <button type="button" role="menuitem" data-action="random" data-play data-i18n="menu.random"></button>
           <button type="button" role="menuitem" data-action="archive" data-i18n="menu.archive"></button>
+          <button type="button" role="menuitem" data-action="categories" data-i18n="menu.categories"></button>
           <hr />
           <button type="button" role="menuitem" data-action="hint" data-play data-i18n="menu.hint"></button>
           <button type="button" role="menuitem" data-action="reset" data-play data-i18n="menu.reset_puzzle"></button>
@@ -121,6 +125,7 @@
           <div id="sidebar-game" class="sidebar-group">
             <h3 class="sidebar-heading" data-i18n="nav.game_heading"></h3>
             <a class="nav-link" href="/" data-nav="play"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i><span data-i18n="nav.play"></span></a>
+            <a class="nav-link" href="/categories" data-nav="categories"><i class="bi bi-tags" aria-hidden="true"></i><span data-i18n="nav.categories"></span></a>
             <div class="d-lg-none d-flex flex-column gap-1">
               <a class="nav-link" href="/" data-action="today"><i class="bi bi-calendar-day" aria-hidden="true"></i><span data-i18n="menu.today"></span></a>
               <a class="nav-link" href="/" data-action="random" data-play><i class="bi bi-dice-5" aria-hidden="true"></i><span data-i18n="menu.random"></span></a>
@@ -457,6 +462,48 @@
         <button id="confirm-yes" type="button" class="danger"></button>
         </div>
         </dialog>
+      </section>
+
+      <!--
+        Every category from every board, for everyone, signed in or not. Boards
+        the player has not finished stay hidden until they switch spoilers on.
+        Wired by categories.js; themes guessed by category_themes.js.
+      -->
+      <section class="view view-wide categories-view game-ui" data-view="categories" data-path="/categories" id="categories-panel">
+        <h2 class="view-title" data-i18n="categories.heading"></h2>
+        <p class="muted cat-intro" data-i18n="categories.intro"></p>
+        <div class="cat-controls">
+          <label class="cat-search">
+            <span class="visually-hidden" data-i18n="categories.search_label"></span>
+            <input id="categories-search" type="search" class="form-control" autocomplete="off" data-i18n-attr="placeholder:categories.search_placeholder" />
+          </label>
+          <label class="cat-sort">
+            <span data-i18n="categories.sort_label"></span>
+            <select id="categories-sort" class="form-select form-select-sm">
+              <option value="newest" data-i18n="categories.sort_newest"></option>
+              <option value="oldest" data-i18n="categories.sort_oldest"></option>
+              <option value="az" data-i18n="categories.sort_az"></option>
+              <option value="theme" data-i18n="categories.sort_theme"></option>
+              <option value="level" data-i18n="categories.sort_level"></option>
+              <option value="repeats" data-i18n="categories.sort_repeats"></option>
+            </select>
+          </label>
+          <div class="form-check form-switch cat-spoilers">
+            <input id="categories-spoilers" class="form-check-input" type="checkbox" role="switch" />
+            <label class="form-check-label" for="categories-spoilers" data-i18n="categories.spoilers"></label>
+          </div>
+        </div>
+        <div id="categories-themes" class="cat-chips" role="group" data-i18n-attr="aria-label:categories.themes_label"></div>
+        <p id="categories-theme-note" class="muted cat-theme-note" hidden></p>
+        <div class="cat-summary">
+          <div id="categories-levels" class="cat-levels" role="group" data-i18n-attr="aria-label:categories.levels_label"></div>
+          <span id="categories-count" class="muted"></span>
+        </div>
+        <p id="categories-hidden" class="muted cat-hidden" hidden></p>
+        <p id="categories-loading" class="muted" data-i18n="categories.loading" hidden></p>
+        <p id="categories-empty" class="muted cat-empty" hidden></p>
+        <ol id="categories-list" class="cat-list"></ol>
+        <button id="categories-more" type="button" class="btn btn-outline-secondary cat-more" data-scroll="free" hidden></button>
       </section>
 
       <!-- Signing in, for someone who is not: the template's signed-out card. -->
@@ -1812,6 +1859,8 @@
   <script src="/js/menu.js"></script>
   <script src="/js/menu_nav.js"></script>
   <script src="/js/archive.js"></script>
+  <script src="/js/category_themes.js"></script>
+  <script src="/js/categories.js"></script>
   <script src="/js/random.js"></script>
   <script src="/js/play.js"></script>
   <script src="/js/puzzles_admin.js"></script>

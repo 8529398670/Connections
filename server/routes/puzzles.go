@@ -70,6 +70,33 @@ func ( handlers *Handlers ) getPuzzle( c fiber.Ctx , in *puzzleDatePath ) ( repl
 	return
 }
 
+type categoriesReply struct {
+	Puzzles []*puzzles.Puzzle `json:"puzzles"`
+}
+
+// listCategories is every board's four groups in one list, for the
+// Categories screen. It is the same answers getPuzzle hands out a day at a
+// time; the browser decides which of them a player has earned the right to see.
+//
+// @route("GET /api/categories", summary="Every puzzle's categories",
+//     tag="Puzzles", access=PUBLIC,
+//     description="Every board up to today, oldest first, with its date, number and four groups "
+//         "(level 0 easiest to 3 trickiest, name and four words). The answers are included.",
+// )
+func ( handlers *Handlers ) listCategories( c fiber.Ctx , in *apidoc.None ) ( reply *categoriesReply , err error ) {
+	set , err := handlers.puzzleSet( c )
+	if err != nil { return }
+	today := time.Now().UTC().AddDate( 0 , 0 , 1 ).Format( "2006-01-02" )
+	reply = &categoriesReply{ Puzzles: []*puzzles.Puzzle{} }
+	for _ , puzzle := range set.All() {
+		// A day ahead of UTC covers every time zone's today; the browser
+		// drops anything past its own.
+		if puzzle.Date > today { break }
+		reply.Puzzles = append( reply.Puzzles , puzzle )
+	}
+	return
+}
+
 type importPuzzlesRequest struct {
 	FileID  string        `json:"file_id,omitempty" jsonschema:"maxLength=64" jsonschema_description:"A file you uploaded (Files) holding a JSON list of puzzles. Use it for a whole archive, which is too big to send inline."`
 	Puzzles []puzzles.Raw `json:"puzzles,omitempty" jsonschema:"maxItems=200" jsonschema_description:"Up to 200 puzzles sent inline, in the same shape as a file's entries." error:"puzzles must be a list of at most 200 boards"`

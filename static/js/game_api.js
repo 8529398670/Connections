@@ -4,6 +4,7 @@ Object.assign( Api , {
   // The boards. Public: anyone can play signed out.
   puzzles()                    { return this.request( "/api/puzzles" ); },
   puzzle( date )               { return this.request( "/api/puzzles/" + encodeURIComponent( date ) ); },
+  categories()                 { return this.request( "/api/categories" ); },
 
   // Storage for a signed-in player. sync.js is the only caller. A save sent
   // as the tab closes goes with keepalive, so it finishes anyway.

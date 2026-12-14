@@ -689,6 +689,12 @@ func ( handlers *Handlers ) mountDeclared( app *fiber.App ) {
 		BulkOf: "POST /api/files/{file_id}/restore",
 		Errors: []int{ 400 , 401 , 403 , 404 },
 	} , handlers.restoreMyFile , handlers.featureGuards()[ "files" ] , handlers.Guard.RequireLogin )
+	apidoc.Mount( app , "GET" , "/api/categories" , apidoc.Op{
+		Summary: "Every puzzle's categories",
+		Description: "Every board up to today, oldest first, with its date, number and four groups (level 0 easiest to 3 trickiest, name and four words). The answers are included.",
+		Tag: "Puzzles",
+		Access: apidoc.Public,
+	} , handlers.listCategories )
 	apidoc.MountStream( app , "GET" , "/api/changes" , apidoc.Op{
 		Summary: "Hear when what a page shows has changed",
 		Tag: "Account",

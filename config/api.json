@@ -10837,6 +10837,46 @@
       },
       "x-feature": "files"
     },
+    "/api/categories": {
+      "get": {
+        "description": "Every board up to today, oldest first, with its date, number and four groups (level 0 easiest to 3 trickiest, name and four words). The answers are included.",
+        "operationId": "get_api_categories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "puzzles": {
+                      "items": {
+                        "$ref": "#/components/schemas/Puzzle"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "puzzles"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [],
+        "summary": "Every puzzle's categories",
+        "tags": [
+          "Puzzles"
+        ]
+      }
+    },
     "/api/changes": {
       "get": {
         "operationId": "get_api_changes",

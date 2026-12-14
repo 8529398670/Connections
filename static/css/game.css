@@ -1125,3 +1125,111 @@
   --key-border: var( --app-border , #d2d2d2 );
   --overlay-bg: color-mix( in srgb , var( --app-bg , #ffffff ) 92% , transparent );
 }
+
+/* The Categories screen (categories.js). */
+.game-ui.categories-view { gap: 0.75rem; }
+
+.game-ui .cat-intro { margin: -0.5rem 0 0; }
+
+.game-ui .cat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.game-ui .cat-search { flex: 1 1 16rem; margin: 0; }
+
+.game-ui .cat-sort { display: flex; align-items: center; gap: 0.5rem; margin: 0; white-space: nowrap; }
+
+.game-ui .cat-sort select { width: auto; }
+
+.game-ui .cat-spoilers { margin: 0; }
+
+.game-ui .cat-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+.game-ui .cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var( --border );
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.game-ui .cat-chip:hover { background: var( --hover , rgba( 0 , 0 , 0 , 0.05 ) ); }
+
+.game-ui .cat-chip.active { background: var( --pill-strong-bg ); border-color: var( --pill-strong-bg ); color: var( --pill-strong-fg ); }
+
+.game-ui .cat-chip-count { font-size: 0.8rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
+
+.game-ui .cat-theme-note { margin: 0; }
+
+.game-ui .cat-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
+
+.game-ui .cat-levels { display: inline-flex; gap: 0.35rem; }
+
+.game-ui .cat-level {
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.game-ui .cat-level[aria-pressed="true"] { border-color: var( --fg ); }
+
+.game-ui .cat-level.off { opacity: 0.25; }
+
+.game-ui .cat-hidden,
+.game-ui .cat-empty { margin: 0; }
+
+.game-ui .cat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+
+.game-ui .cat-heading h3 { margin: 1rem 0 0.25rem; font-size: 1.05rem; font-weight: 700; }
+
+.game-ui .cat-row {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var( --border );
+  border-radius: var( --radius );
+  background: var( --card-bg );
+}
+
+.game-ui .cat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+.game-ui .cat-name {
+  padding: 0.15rem 0.55rem;
+  border-radius: 6px;
+  color: var( --level-fg );
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.game-ui .cat-repeat {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var( --pill-strong-bg );
+  color: var( --pill-strong-fg );
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.game-ui .cat-theme { margin-left: auto; color: var( --fg-muted ); font-size: 0.8rem; }
+
+.game-ui .cat-uses { list-style: none; margin: 0.4rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+
+.game-ui .cat-use { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.6rem; font-size: 0.92rem; }
+
+.game-ui .cat-dot { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 2px; align-self: center; }
+
+.game-ui .cat-words { text-transform: uppercase; letter-spacing: 0.02em; }
+
+.game-ui .cat-day { margin-left: auto; color: var( --fg-muted ); font-size: 0.82rem; white-space: nowrap; }
+
+.game-ui .cat-day:hover { color: var( --accent ); }
+
+.game-ui .cat-more { align-self: center; }
