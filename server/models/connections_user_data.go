@@ -20,11 +20,11 @@ import (
 // and not mirrored.
 func init() {
 	RegisterUserDataNotCopied( "puzzles" , "the puzzle library is shared by every player: every account already plays the same boards" )
-	RegisterUserData( UserData{ Name: "saved_games" , Copy: copySavedGames , Mirror: savedGamesMirror{} } )
-	RegisterUserData( UserData{ Name: "results" , Copy: copyResults , Mirror: resultsMirror{} } )
-	RegisterUserData( UserData{ Name: "random_deck" , Copy: copyRandomDeck , Mirror: randomDeckMirror{} } )
-	RegisterUserData( UserData{ Name: "game_settings" , Copy: copyGameSettings , NotMirrored: "game switches are how a person likes to play, not what they made" } )
-	RegisterUserData( UserData{ Name: "game_features" , Copy: copyGameFeatures , NotMirrored: "set by an admin for each player" } )
+	RegisterUserData( UserData{ Name: "saved_games" , Copy: copySavedGames , Export: exportSavedGames , Import: importSavedGames , Left: leftSavedGames , Mirror: savedGamesMirror{} } )
+	RegisterUserData( UserData{ Name: "results" , Copy: copyResults , Export: exportResults , Import: importResults , Left: leftResults , Mirror: resultsMirror{} } )
+	RegisterUserData( UserData{ Name: "random_deck" , Copy: copyRandomDeck , Export: exportRandomDeck , Import: importRandomDeck , Left: leftRandomDeck , Mirror: randomDeckMirror{} } )
+	RegisterUserData( UserData{ Name: "game_settings" , Copy: copyGameSettings , Export: exportGameSettings , Import: importGameSettings , Left: leftGameSettings , NotMirrored: "game switches are how a person likes to play, not what they made" } )
+	RegisterUserData( UserData{ Name: "game_features" , Copy: copyGameFeatures , Export: exportGameFeatures , Import: importGameFeatures , Left: leftGameFeatures , NotMirrored: "set by an admin for each player" } )
 }
 
 func savedGamesTx( tx *db.Tx , user_id uint64 ) ( record *SavedGames , found bool , err error ) {

@@ -77,7 +77,7 @@ type importPuzzlesRequest struct {
 }
 
 type importPuzzlesReply struct {
-	models.ImportReport
+	models.PuzzleImportReport
 	// Library is how many boards the library holds after the import.
 	Library int `json:"library"`
 }
@@ -119,7 +119,7 @@ func ( handlers *Handlers ) importPuzzles( c fiber.Ctx , in *importPuzzlesReques
 			"added": report.Added , "replaced": report.Replaced , "library": library,
 		} )
 	}
-	reply = &importPuzzlesReply{ ImportReport: report , Library: library }
+	reply = &importPuzzlesReply{ PuzzleImportReport: report , Library: library }
 	return
 }
 

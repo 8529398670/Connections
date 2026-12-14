@@ -11,8 +11,9 @@ import (
 // once at startup and after each import into a puzzles.Set, which is what
 // the public routes serve from.
 
-// ImportReport is how one import went.
-type ImportReport struct {
+// PuzzleImportReport is how one puzzle import went (ImportReport is the
+// account transfer's).
+type PuzzleImportReport struct {
 	Added    int `json:"added"`
 	Replaced int `json:"replaced"`
 	// Kept is boards whose date already had one, left alone because replace
@@ -27,9 +28,9 @@ type ImportReport struct {
 // ImportPuzzles writes every playable board in entries. A date that already
 // has a board keeps it unless replace is on. All in one transaction, so an
 // import either lands whole or not at all.
-func ImportPuzzles( store *db.Store , entries []puzzles.Raw , replace bool ) ( report ImportReport , err error ) {
+func ImportPuzzles( store *db.Store , entries []puzzles.Raw , replace bool ) ( report PuzzleImportReport , err error ) {
 	err = store.Write( func( tx *db.Tx ) ( tx_err error ) {
-		report = ImportReport{}
+		report = PuzzleImportReport{}
 		seen := map[string]bool{}
 		for _ , entry := range entries {
 			puzzle , ok := puzzles.Normalize( entry )
@@ -55,7 +56,7 @@ func ImportPuzzles( store *db.Store , entries []puzzles.Raw , replace bool ) ( r
 		}
 		return
 	} )
-	if err != nil { report = ImportReport{} }
+	if err != nil { report = PuzzleImportReport{} }
 	return
 }
 
