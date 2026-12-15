@@ -117,7 +117,9 @@
   color: var(--fg-muted);
 }
 
-.game-ui input,
+/* A Bootstrap switch or checkbox (the Categories screen's spoiler switch)
+   draws itself, knob and all. */
+.game-ui input:not(.form-check-input),
 .game-ui select {
   width: 100%;
   padding: 0.6rem 0.7rem;
